@@ -19,6 +19,7 @@ KernelAbstractions = "0.9.38 - 0.10"
 Markdown = "1"
 MicroscopePSFs = "0.5"
 NNlib = "0.9.55"
+OffsetArrays = "1"
 Pkg = "1"
 PrecompileTools = "1"
 Printf = "1"
@@ -36,6 +37,7 @@ Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
 Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
 MicroscopePSFs = "de9ac726-48a4-48ab-84b0-1c03c7c18929"
+OffsetArrays = "6fe1bfb0-de20-5000-8ca7-80f57d26f881"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
@@ -46,6 +48,6 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
 test = [
-    "Aqua", "Documenter", "ExplicitImports", "Markdown", "MicroscopePSFs", "Pkg",
-    "Printf", "Random", "SMLMSim", "Statistics", "TOML", "Test",
+    "Aqua", "Documenter", "ExplicitImports", "Markdown", "MicroscopePSFs", "OffsetArrays",
+    "Pkg", "Printf", "Random", "SMLMSim", "Statistics", "TOML", "Test",
 ]

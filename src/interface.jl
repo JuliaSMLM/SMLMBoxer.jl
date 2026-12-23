@@ -10,8 +10,8 @@ ROI batch with location tracking and processing metadata.
   images raise `ArgumentError` before filtering. Zero frames returns an empty ROIBatch
   and BoxesInfo (CPU, zero batches). NaN/Inf raises `ArgumentError` with the count and
   first (row, col, frame), including under `:auto`; integer inputs skip the scan.
-  A host `Array`, or a view, reshape or dimension permutation of one, is read in place when it
-  holds Float32; other array types, and views of a `CuArray`, are copied to an `Array` first.
+  Any array type works. A Float32 array that is read on demand is read one batch at a time;
+  images on a GPU, and other element types, are first copied to a host Float32 array.
 - `camera::Union{AbstractCamera,Nothing}`: Optional camera object (IdealCamera or SCMOSCamera) from SMLMData.
   If not provided, an IdealCamera of the image's size with 1 um pixels is created
   (coordinates in um equal pixels).
@@ -198,15 +198,20 @@ function getboxes(imagestack::AbstractArray{<:Real}, camera::Union{AbstractCamer
         "Image size $image_size does not match camera size $camera_size (rows, columns)"))
   end
 
-  imagestack = readable_image(imagestack)
+  storage = gpu_storage(imagestack)
+  storage === nothing || imagestack isa CuArray ||
+    (imagestack = gather_gpu_view(imagestack, storage))
   # Box extraction needs a host copy anyway; keep caller-owned GPU storage untouched
   # and avoid allocating GPU conversion/reshape aliases outside batch cleanup.
   check_pixels = !(eltype(imagestack) <: Integer)
   if imagestack isa CuArray
-    check_pixels && validate_finite_pixels(imagestack)
+    source = imagestack
+    imagestack = on_device(CUDA.deviceid(CUDA.device(source))) do  # it may not be the active GPU
+      check_pixels && validate_finite_pixels(source)
+      Array(source)
+    end
     # Float64 values can still overflow during the subsequent Float32 conversion.
     check_pixels = check_pixels && !(eltype(imagestack) <: Union{Float16,Float32})
-    imagestack = Array(imagestack)
   end
   # Convert to Float32 for type stability throughout pipeline
   imagestack_f32 = imagestack isa AbstractArray{Float32} ? imagestack : Float32.(imagestack)
@@ -234,43 +239,59 @@ function getboxes(imagestack::AbstractArray{<:Real}, camera::Union{AbstractCamer
   return _getboxes_impl(args)
 end
 
-"""Whether detection can read `image` in place: a host `Array` or Base's wrappers of one."""
+"""
+    reads_in_place(image) -> Bool
+
+Whether the filters can read a host image where it is: an `Array`, or Base's wrappers of one
+with plain indices. A KernelAbstractions kernel may not accept any other array type (such as a
+lazily read file), so the CPU path copies those to an `Array`, one batch at a time.
+"""
 reads_in_place(::Array) = true
-reads_in_place(image::Union{SubArray,PermutedDimsArray,Base.ReshapedArray,Base.ReinterpretArray}) =
+reads_in_place(image::Union{PermutedDimsArray,Base.ReshapedArray,Base.ReinterpretArray}) =
   reads_in_place(parent(image))
+reads_in_place(image::SubArray) = reads_in_place(parent(image)) &&
+  all(i -> i isa Union{Integer,Array,Base.Slice,UnitRange,StepRange,Base.OneTo}, parentindices(image))
 reads_in_place(::AbstractArray) = false
 
-"""Follow wrappers (views, permuted or reshaped arrays) down to the array that holds the pixels."""
-function storage_array(image::AbstractArray)
+"""The `CuArray` that holds `image`'s pixels, itself or under its wrappers, or `nothing`."""
+gpu_storage(image::CuArray) = image
+function gpu_storage(image::AbstractArray)
   inner = parent(image)
-  return inner === image ? image : storage_array(inner)
+  return inner === image || !(inner isa AbstractArray) ? nothing : gpu_storage(inner)
 end
 
 """
-    readable_image(image) -> AbstractArray
+    gather_gpu_view(image, storage) -> Array
 
-Return `image` itself if it is a `CuArray` or `reads_in_place`. Otherwise copy it to a host
-`Array`: a cropped or permuted view of a `CuArray`, which host code cannot index, and any other
-array type (such as a lazily read file), which a KernelAbstractions kernel may not accept.
+Copy `image`, a cropped or permuted view of the `CuArray` `storage`, to a host `Array` on that
+array's own GPU, in parts of at most 64 MiB (or one frame), and return the memory it used there.
 """
-function readable_image(image::AbstractArray)
-  (image isa CuArray || reads_in_place(image)) && return image
-  storage = storage_array(image)
-  storage isa CuArray || return Array(image)
-  # Gather the view on its own device; host code would have to read it pixel by pixel.
-  return CUDA.device!(CUDA.device(storage)) do
-    dense = nothing
-    completed = false
-    try
-      dense = CuArray{eltype(image)}(undef, size(image))
-      dense .= image
-      host = Array(dense)
-      completed = true
-      host
-    finally
-      free_gpu_arrays(dense; failed=!completed)
+function gather_gpu_view(image, storage::CuArray)
+  image = reshape(image, size(image))
+  host = Array{eltype(image)}(undef, size(image))
+  isempty(host) && return host
+  frame_pixels = size(image, 1) * size(image, 2)
+  nframes = size(image, 3)
+  part_frames = clamp(64 * 2^20 ÷ (frame_pixels * sizeof(eltype(image))), 1, nframes)
+  on_device(CUDA.deviceid(CUDA.device(storage))) do
+    for start in 1:part_frames:nframes
+      part = ndims(image) == 2 ? image :
+        view(image, :, :, start:min(start + part_frames - 1, nframes))
+      dense = nothing
+      completed = false
+      try
+        dense = CuArray{eltype(image)}(undef, size(part))
+        dense .= part
+        copyto!(host, (start - 1) * frame_pixels + 1, dense, 1, length(dense))
+        completed = true
+      finally
+        free_gpu_arrays(dense; failed=!completed)
+        completed || reclaim_failed_gpu_attempt()
+      end
     end
+    release_gpu_memory()
   end
+  return host
 end
 
 # Kwargs calling convention (forwards to Config form)
@@ -376,6 +397,8 @@ function _process_with_batching(imagestack, args, kernelsize, max_free_mem;
   batch_size = frames_per_batch(n_images, memory_per_frame, max_free_mem, max_batch_frames)
   n_batches = cld(n_images, batch_size)
   memory_per_batch = batch_size * memory_per_frame
+  # Whether each batch is a copy made here, not the caller's own storage.
+  owned = use_gpu || n_batches != 1 || !reads_in_place(imagestack)
 
   coords = Vector{Matrix{Float64}}(undef, 0)
   for i in 1:n_batches
@@ -391,18 +414,19 @@ function _process_with_batching(imagestack, args, kernelsize, max_free_mem;
         source = n_batches == 1 ? imagestack : @view(imagestack[:, :, :, start_idx:end_idx])
         batch = source isa CuArray ? copy(source) : CuArray(source)
       else
-        batch = n_batches == 1 ? imagestack : imagestack[:, :, :, start_idx:end_idx]
+        batch = !owned ? imagestack :
+          n_batches == 1 ? Array(imagestack) : imagestack[:, :, :, start_idx:end_idx]
       end
       if args.check_pixels && !pixels_are_finite(batch)
         completed = true
         return nothing, batch_size, n_batches, memory_per_batch
       end
       filtered_batch = dog_filter(batch, args; use_gpu,
-          owned_input=use_gpu || n_batches != 1)
+          owned_input=owned)
       coords_batch = findlocalmax(filtered_batch, kernelsize; minval=args.minval, use_gpu)
       completed = true
     finally
-      free_gpu_arrays(filtered_batch, use_gpu || n_batches != 1 ? batch : nothing;
+      free_gpu_arrays(filtered_batch, owned ? batch : nothing;
         failed=!completed)
     end
 

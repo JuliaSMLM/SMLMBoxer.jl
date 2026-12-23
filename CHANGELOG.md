@@ -13,9 +13,10 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   new tasks, on the GPU it had chosen (the one with the most free memory). The caller's own
   GPU arrays then failed with `ArgumentError: cannot take the GPU address of inaccessible device
   memory`. The caller's active GPU is now the same after the call.
-- A cropped, strided or permuted view of a `CuArray` raised an error on every backend, and a
-  Float32 image of an array type other than Base's own (such as a lazily read file) raised a
-  kernel compilation error. Both are now copied to an `Array` and give the same boxes as it.
+- A cropped, strided or permuted view of a `CuArray` raised an error on every backend, as did a
+  `CuArray` on a GPU other than the active one, and a Float32 image of an array type that is not
+  one of Base's (such as a lazily read file) raised a kernel compilation error on the CPU. All
+  give the same boxes as the equal `Array`. An image read on demand is copied one batch at a time.
 - Frame numbers above 2^24 (16,777,216) in one stack were rounded to a multiple of 2, 4, ...:
   detections in frame 16,777,217 were cut from, and reported in, frame 16,777,216. They are exact.
   Joining the detections of that many frames also no longer stalls.

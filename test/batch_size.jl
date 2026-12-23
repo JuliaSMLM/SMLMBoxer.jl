@@ -10,7 +10,7 @@ using Test, SMLMBoxer
     end
 end
 
-@testset "CPU filtering stays near its memory estimate" begin
+@testset "CPU filtering keeps no filter-sized copy of the image per thread" begin
     # NNlib before 0.9.55 allocated image size x kernel size for every thread: 484 MiB here
     # with one thread and 15 GiB with 32.
     image = zeros(Float32, 1024, 1024)

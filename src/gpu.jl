@@ -140,15 +140,22 @@ end
 
 Run `f()` with GPU `i` (a 0-based CUDA ordinal) active and leave the caller's active device, and
 the default device of new tasks, as they were. With one visible GPU there is nothing to restore:
-the plain switch keeps the task's CUDA stream, which CUDA's restoring form drops in a task that
-had not used CUDA before.
+the plain switch keeps the task's CUDA stream, which a restored task that had not used CUDA
+before starts over without.
 """
 function on_device(f, i::Integer)
     if length(CUDA.devices()) == 1
         CUDA.device!(i)
         return f()
     end
-    return CUDA.device!(f, i)
+    # CUDA.jl before 6.5 does not restore a task that had not used CUDA before: it stays on GPU
+    # `i`. Drop the state this call gave it, as later versions do, so that it starts over.
+    fresh = !haskey(task_local_storage(), :CUDA)
+    try
+        return CUDA.device!(f, i)
+    finally
+        fresh && delete!(task_local_storage(), :CUDA)
+    end
 end
 
 """

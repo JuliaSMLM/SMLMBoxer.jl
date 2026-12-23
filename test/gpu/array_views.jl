@@ -22,4 +22,13 @@ using Test, SMLMBoxer, CUDA
         @test boxes.frame_indices == expected.frame_indices
     end
     @test Array(on_gpu) == outer
+
+    # The copy of a view leaves no memory behind in CUDA's pool.
+    large = CUDA.zeros(Float32, 256, 256, 800)
+    getboxes(@view(large[2:255, 2:255, 1:8]); minval=5.0, backend=:cpu)
+    CUDA.reclaim()
+    before = CUDA.cached_memory()
+    getboxes(@view(large[2:255, 2:255, :]); minval=5.0, backend=:cpu)
+    @test CUDA.cached_memory() - before < 32 * 2^20
+    CUDA.unsafe_free!(large)
 end
