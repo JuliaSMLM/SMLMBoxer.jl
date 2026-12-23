@@ -77,7 +77,7 @@ println()
 # ============================================================================
 println("Step 2: Setting up simulation parameters...")
 
-sim_params = StaticSMLMParams(
+sim_params = StaticSMLMConfig(
     density = 0.3,          # 0.3 patterns per μm² (fast demo, ~200 patterns total)
     σ_psf = 0.13,           # 130nm PSF width
     nframes = 100,          # 100 frames of blinking
@@ -88,7 +88,7 @@ sim_params = StaticSMLMParams(
 pattern = Nmer2D(n=8, d=0.15)  # Octamer
 
 molecule = GenericFluor(
-    photons = 1500.0,       # 1500 photons per localization
+    photons = 20000.0,      # photons per second: 1000 in a full 50 ms frame
     k_off = 8.0,            # Fast off-switching
     k_on = 0.08             # Sparse blinking
 )
@@ -111,7 +111,8 @@ println()
 println("Step 3: Simulating blinking SMLM data...")
 
 t_start = time()
-_, _, smld_ground_truth = simulate(sim_params; pattern=pattern, molecule=molecule, camera=camera_scmos)
+_, sim_info = simulate(sim_params; pattern=pattern, molecule=molecule, camera=camera_scmos)
+smld_ground_truth = sim_info.smld_model
 t_sim = time() - t_start
 
 n_emitters = length(smld_ground_truth.emitters)
@@ -129,7 +130,7 @@ psf = GaussianPSF(Float32(sim_params.σ_psf))
 
 # Generate images with full sCMOS noise model
 t_start = time()
-images_scmos = gen_images(smld_ground_truth, psf;
+images_scmos, _ = gen_images(smld_ground_truth, psf;
     bg = 10.0,              # 10 photons/pixel background
     camera_noise = true     # Full sCMOS noise: QE, Poisson, readnoise, gain, offset
 )
@@ -143,7 +144,7 @@ println()
 
 # Also generate ideal camera images for comparison
 println("  Generating IdealCamera images for comparison...")
-images_ideal = gen_images(smld_ground_truth, psf;
+images_ideal, _ = gen_images(smld_ground_truth, psf;
     bg = 10.0,
     poisson_noise = true
 )
@@ -156,13 +157,13 @@ println()
 println("Step 5: Detecting with sCMOS variance-weighted filtering...")
 
 println("  PSF sigma: $(sim_params.σ_psf) μm (= $(round(sim_params.σ_psf / pixel_size, digits=2)) pixels)")
-println("  Detection threshold: 50 photons (matched to framerate)")
+println("  Detection threshold: 300 photons (a full frame gives 1000)")
 println("  Using variance-weighted DoG filtering (sCMOS-optimized)")
 println()
 
 (roi_batch_scmos, info_scmos) = getboxes(images_scmos, camera_scmos;
     psf_sigma = sim_params.σ_psf,  # Physical units (microns)
-    min_photons = 50.0,
+    min_photons = 300.0,
     boxsize = 11,
     overlap = 3.0,
     backend = :cpu
@@ -172,7 +173,7 @@ t_detect_scmos = info_scmos.elapsed_s
 n_detected_scmos = length(roi_batch_scmos)
 println("  sCMOS detection complete ($(round(t_detect_scmos * 1000, digits=1)) ms, backend=$(info_scmos.backend))")
 println("  Detected: $n_detected_scmos")
-println("  Detection rate: $(round(n_detected_scmos / n_emitters * 100, digits=1))%")
+println("  Boxes per simulated emitter: $(round(n_detected_scmos / n_emitters * 100, digits=1))%")
 println()
 
 # ============================================================================
@@ -182,7 +183,7 @@ println("Step 6: Detecting with IdealCamera (for comparison)...")
 
 (roi_batch_ideal, info_ideal) = getboxes(images_ideal, camera_ideal;
     psf_sigma = sim_params.σ_psf,  # Physical units (microns)
-    min_photons = 50.0,
+    min_photons = 300.0,
     boxsize = 11,
     overlap = 3.0,
     backend = :cpu
@@ -192,7 +193,7 @@ t_detect_ideal = info_ideal.elapsed_s
 n_detected_ideal = length(roi_batch_ideal)
 println("  IdealCamera detection complete ($(round(t_detect_ideal * 1000, digits=1)) ms)")
 println("  Detected: $n_detected_ideal")
-println("  Detection rate: $(round(n_detected_ideal / n_emitters * 100, digits=1))%")
+println("  Boxes per simulated emitter: $(round(n_detected_ideal / n_emitters * 100, digits=1))%")
 println()
 
 # ============================================================================
@@ -208,12 +209,12 @@ println("  Ground truth emitters: $n_emitters")
 println()
 println("  sCMOS (variance-weighted):")
 println("    Detected: $n_detected_scmos")
-println("    Rate: $(round(n_detected_scmos / n_emitters * 100, digits=1))%")
+println("    Boxes per simulated emitter: $(round(n_detected_scmos / n_emitters * 100, digits=1))%")
 println("    Time: $(round(t_detect_scmos * 1000, digits=1)) ms")
 println()
 println("  IdealCamera (standard DoG):")
 println("    Detected: $n_detected_ideal")
-println("    Rate: $(round(n_detected_ideal / n_emitters * 100, digits=1))%")
+println("    Boxes per simulated emitter: $(round(n_detected_ideal / n_emitters * 100, digits=1))%")
 println("    Time: $(round(t_detect_ideal * 1000, digits=1)) ms")
 println()
 
@@ -223,21 +224,16 @@ diff_pct = (n_detected_scmos - n_detected_ideal) / n_emitters * 100
 
 println("  Difference (sCMOS - Ideal):")
 println("    Δ Detections: $(diff_detected > 0 ? "+" : "")$(diff_detected)")
-println("    Δ Rate: $(diff_pct > 0 ? "+" : "")$(round(diff_pct, digits=1))%")
-if abs(diff_detected) > 0
-    if diff_detected > 0
-        println("    → Variance weighting improved detection by $(round(abs(diff_pct), digits=1))%")
-    else
-        println("    → Note: Ideal camera performed better (less noise)")
-    end
-end
+println("    Δ Boxes per simulated emitter: $(diff_pct > 0 ? "+" : "")$(round(diff_pct, digits=1))%")
+println("    A box count alone does not say which camera did better: below, or near, the noise a")
+println("    higher count is false boxes, and emitters closer than the window share one box.")
 println()
 
 println("Processing Speed:")
 println("  sCMOS: $(round(sim_params.nframes / t_detect_scmos, digits=1)) frames/sec")
 println("  Ideal: $(round(sim_params.nframes / t_detect_ideal, digits=1)) frames/sec")
 if t_detect_scmos > t_detect_ideal
-    println("  → sCMOS is $(round(t_detect_scmos / t_detect_ideal, digits=2))x slower (variance computation overhead)")
+    println("  → sCMOS is $(round(t_detect_scmos / t_detect_ideal, digits=2))x slower (per-pixel weights)")
 else
     println("  → Similar performance")
 end

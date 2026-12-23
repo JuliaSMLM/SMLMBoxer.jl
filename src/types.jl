@@ -509,7 +509,9 @@ device, restoring the previous device after each query. Other query errors propa
 - `height::Int`: Image height in pixels
 - `width::Int`: Image width in pixels
 - `backend::Symbol`: Compute backend :cpu, :gpu, or :auto (default: :auto)
-- `memory_fraction::Real`: Fraction of free memory to use (default: 0.8)
+- `memory_fraction::Real`: Fraction of free memory to use, above 0 and at most 1 (default: 0.8)
+
+Any other backend or fraction raises `ArgumentError`.
 
 # Returns
 - Maximum recommended number of frames to load at once
@@ -546,6 +548,10 @@ end
 function recommend_batch_size(height::Int, width::Int;
         backend::Symbol=:auto,
         memory_fraction::Real=0.8)
+    backend in (:cpu, :gpu, :auto) || throw(ArgumentError(
+        "backend=$backend must be :cpu, :gpu, or :auto"))
+    0 < memory_fraction <= 1 || throw(ArgumentError(
+        "memory_fraction=$memory_fraction must be above 0 and at most 1"))
     # Memory multiplier: accounts for all processing stages
     # Matches n_copies in _getboxes_impl for consistency
     n_copies = 6

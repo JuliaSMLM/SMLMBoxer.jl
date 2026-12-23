@@ -42,7 +42,8 @@ When `SCMOSCamera` is provided, implements SMITE-style inverse variance weightin
   measured on AMD Ryzen 9 5950X / NVIDIA RTX 4090 with SMLMBoxer 0.4.0, CUDA.jl 6.5.0
   and KernelAbstractions 0.10.4
 - Variance-weighted: KernelAbstractions custom kernels (same code for CPU/GPU)
-- Multi-GPU support: polling selects the eligible GPU with the most free memory
+- Multi-GPU support: polling selects the eligible GPU with the most free memory; the caller's
+  active GPU is the same after the call
 
 GPU support is NVIDIA only through CUDA.jl. AMD or Intel GPUs, or no GPU, use
 the CPU under `:auto` and raise `GPU backend requested but CUDA is not functional`
@@ -246,7 +247,7 @@ Use this when processing very large datasets to determine optimal chunk size bef
 - `height::Int` - Image height in pixels
 - `width::Int` - Image width in pixels
 - `backend::Symbol` - Compute backend: `:cpu`, `:gpu`, or `:auto` (default: `:auto`)
-- `memory_fraction::Real` - Fraction of free memory to use (default: 0.8)
+- `memory_fraction::Real` - Fraction of free memory to use, above 0 and at most 1 (default: 0.8)
 
 **Returns:** Maximum recommended number of frames to load at once
 

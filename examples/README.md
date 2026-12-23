@@ -105,7 +105,7 @@ Algorithm validation examples print:
 All examples follow this realistic pattern:
 
 1. **Setup Camera** - IdealCamera or SCMOSCamera with calibration
-2. **Configure Simulation** - StaticSMLMParams with pattern and molecule
+2. **Configure Simulation** - StaticSMLMConfig with pattern and molecule
 3. **Simulate Blinking** - `simulate(params; pattern, molecule, camera)` → SMLD
 4. **Generate Images** - `gen_images(smld, psf; camera_noise=...)` → image stack
 5. **Detect Particles** - `getboxes(images, camera; psf_sigma, min_photons)` → ROIBatch
@@ -120,7 +120,7 @@ All examples use the new PSF-aware detection interface:
 psf_sigma_pixels = psf_sigma_microns / pixel_size_microns
 
 # Detect with clear physical parameters
-roi_batch = getboxes(images, camera;
+roi_batch, info = getboxes(images, camera;
     psf_sigma = psf_sigma_microns,  # Automatically sets DoG scales
     min_photons = 500.0)             # Physical photon threshold
 ```

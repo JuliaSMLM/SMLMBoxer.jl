@@ -13,11 +13,13 @@ const GPU_CONTEXT_RESERVE = SMLMBoxer.GPU_CONTEXT_RESERVE
 const fault = Ref{Union{Exception,Nothing}}(nothing)
 const normal_releases = Ref(0)
 const failed_reclaims = Ref(0)
+on_device(f, device) = f()
 const cleanup_failed = Bool[]
 module CUDA
 devices() = [0]
 totalmem(device) = 8 * 1024^3
-device!(device) = nothing
+device(array) = 0
+deviceid(device) = device
 free_memory() = 4 * 1024^3
 end
 has_cuda() = true

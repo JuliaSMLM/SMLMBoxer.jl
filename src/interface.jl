@@ -10,6 +10,8 @@ ROI batch with location tracking and processing metadata.
   images raise `ArgumentError` before filtering. Zero frames returns an empty ROIBatch
   and BoxesInfo (CPU, zero batches). NaN/Inf raises `ArgumentError` with the count and
   first (row, col, frame), including under `:auto`; integer inputs skip the scan.
+  Any array type works. A Float32 array that is read on demand is read one batch at a time;
+  images on a GPU, and other element types, are first copied to a host Float32 array.
 - `camera::Union{AbstractCamera,Nothing}`: Optional camera object (IdealCamera or SCMOSCamera) from SMLMData.
   If not provided, an IdealCamera of the image's size with 1 um pixels is created
   (coordinates in um equal pixels).
@@ -56,6 +58,8 @@ Invalid parameter values raise `ArgumentError` naming the field and value.
 - `gpu_timeout::Real`: Max seconds to wait for GPU memory in `:gpu` mode (default: Inf).
 - `on_wait::Function`: Optional callback `(elapsed, available, required) -> nothing` for wait progress.
 
+The GPU with the most free memory is used, whichever one the caller has active; the caller's
+active GPU is the same after the call.
 GPU memory queries use NVML when supported. Otherwise CUDA is queried on each device,
 restoring the previous device and skipping NVML contention checks for that device.
 Other device query errors warn and fall back to CPU in `:auto` mode, or propagate in `:gpu`.
@@ -194,14 +198,20 @@ function getboxes(imagestack::AbstractArray{<:Real}, camera::Union{AbstractCamer
         "Image size $image_size does not match camera size $camera_size (rows, columns)"))
   end
 
+  storage = gpu_storage(imagestack)
+  storage === nothing || imagestack isa CuArray ||
+    (imagestack = gather_gpu_view(imagestack, storage))
   # Box extraction needs a host copy anyway; keep caller-owned GPU storage untouched
   # and avoid allocating GPU conversion/reshape aliases outside batch cleanup.
   check_pixels = !(eltype(imagestack) <: Integer)
   if imagestack isa CuArray
-    check_pixels && validate_finite_pixels(imagestack)
+    source = imagestack
+    imagestack = on_device(CUDA.deviceid(CUDA.device(source))) do  # it may not be the active GPU
+      check_pixels && validate_finite_pixels(source)
+      Array(source)
+    end
     # Float64 values can still overflow during the subsequent Float32 conversion.
     check_pixels = check_pixels && !(eltype(imagestack) <: Union{Float16,Float32})
-    imagestack = Array(imagestack)
   end
   # Convert to Float32 for type stability throughout pipeline
   imagestack_f32 = imagestack isa AbstractArray{Float32} ? imagestack : Float32.(imagestack)
@@ -227,6 +237,61 @@ function getboxes(imagestack::AbstractArray{<:Real}, camera::Union{AbstractCamer
       check_pixels
   )
   return _getboxes_impl(args)
+end
+
+"""
+    reads_in_place(image) -> Bool
+
+Whether the filters can read a host image where it is: an `Array`, or Base's wrappers of one
+with plain indices. A KernelAbstractions kernel may not accept any other array type (such as a
+lazily read file), so the CPU path copies those to an `Array`, one batch at a time.
+"""
+reads_in_place(::Array) = true
+reads_in_place(image::Union{PermutedDimsArray,Base.ReshapedArray,Base.ReinterpretArray}) =
+  reads_in_place(parent(image))
+reads_in_place(image::SubArray) = reads_in_place(parent(image)) &&
+  all(i -> i isa Union{Integer,Array,Base.Slice,UnitRange,StepRange,Base.OneTo}, parentindices(image))
+reads_in_place(::AbstractArray) = false
+
+"""The `CuArray` that holds `image`'s pixels, itself or under its wrappers, or `nothing`."""
+gpu_storage(image::CuArray) = image
+function gpu_storage(image::AbstractArray)
+  inner = parent(image)
+  return inner === image || !(inner isa AbstractArray) ? nothing : gpu_storage(inner)
+end
+
+"""
+    gather_gpu_view(image, storage) -> Array
+
+Copy `image`, a cropped or permuted view of the `CuArray` `storage`, to a host `Array` on that
+array's own GPU, in parts of at most 64 MiB (or one frame), and return the memory it used there.
+"""
+function gather_gpu_view(image, storage::CuArray)
+  image = reshape(image, size(image))
+  host = Array{eltype(image)}(undef, size(image))
+  isempty(host) && return host
+  frame_pixels = size(image, 1) * size(image, 2)
+  nframes = size(image, 3)
+  part_frames = clamp(64 * 2^20 ÷ (frame_pixels * sizeof(eltype(image))), 1, nframes)
+  on_device(CUDA.deviceid(CUDA.device(storage))) do
+    for start in 1:part_frames:nframes
+      part = ndims(image) == 2 ? image :
+        view(image, :, :, start:min(start + part_frames - 1, nframes))
+      dense = nothing
+      completed = false
+      try
+        dense = CuArray{eltype(image)}(undef, size(part))
+        dense .= part
+        copyto!(host, (start - 1) * frame_pixels + 1, dense, 1, length(dense))
+        completed = true
+      finally
+        free_gpu_arrays(dense; failed=!completed)
+        completed || reclaim_failed_gpu_attempt()
+      end
+    end
+    release_gpu_memory()
+  end
+  return host
 end
 
 # Kwargs calling convention (forwards to Config form)
@@ -325,15 +390,17 @@ function _process_with_batching(imagestack, args, kernelsize, max_free_mem;
     use_gpu::Bool, max_batch_frames::Int=size(imagestack, 4),
     batch_cleanup::Union{Function,Nothing}=nothing)
   n_images = size(imagestack, 4)
-  n_images == 0 && return Matrix{Float32}[], 0, 0, 0
+  n_images == 0 && return Matrix{Float64}[], 0, 0, 0
   memory_per_frame = estimate_gpu_memory_per_frame(
     size(imagestack, 1), size(imagestack, 2), args.camera;
     detect_in_photons=args.detect_in_photons)
   batch_size = frames_per_batch(n_images, memory_per_frame, max_free_mem, max_batch_frames)
   n_batches = cld(n_images, batch_size)
   memory_per_batch = batch_size * memory_per_frame
+  # Whether each batch is a copy made here, not the caller's own storage.
+  owned = use_gpu || n_batches != 1 || !reads_in_place(imagestack)
 
-  coords = Vector{Matrix{Float32}}(undef, 0)
+  coords = Vector{Matrix{Float64}}(undef, 0)
   for i in 1:n_batches
     start_idx = (i - 1) * batch_size + 1
     end_idx = min(i * batch_size, n_images)
@@ -347,18 +414,19 @@ function _process_with_batching(imagestack, args, kernelsize, max_free_mem;
         source = n_batches == 1 ? imagestack : @view(imagestack[:, :, :, start_idx:end_idx])
         batch = source isa CuArray ? copy(source) : CuArray(source)
       else
-        batch = n_batches == 1 ? imagestack : imagestack[:, :, :, start_idx:end_idx]
+        batch = !owned ? imagestack :
+          n_batches == 1 ? Array(imagestack) : imagestack[:, :, :, start_idx:end_idx]
       end
       if args.check_pixels && !pixels_are_finite(batch)
         completed = true
         return nothing, batch_size, n_batches, memory_per_batch
       end
       filtered_batch = dog_filter(batch, args; use_gpu,
-          owned_input=use_gpu || n_batches != 1)
+          owned_input=owned)
       coords_batch = findlocalmax(filtered_batch, kernelsize; minval=args.minval, use_gpu)
       completed = true
     finally
-      free_gpu_arrays(filtered_batch, use_gpu || n_batches != 1 ? batch : nothing;
+      free_gpu_arrays(filtered_batch, owned ? batch : nothing;
         failed=!completed)
     end
 
@@ -379,6 +447,33 @@ function _process_with_batching(imagestack, args, kernelsize, max_free_mem;
     end
   end
   return coords, batch_size, n_batches, memory_per_batch
+end
+
+"""
+    process_on_gpu(imagestack, args, kernelsize, dev_id, memory_per_frame, batch_cap, attempt_frames)
+
+One GPU attempt on device `dev_id`: process the stack, then release its GPU memory, on success
+and on failure alike. The caller's active device is unchanged afterwards. `attempt_frames[]`
+is set to the frames per batch tried, for the retry after a failure. Returns the
+`_process_with_batching` result.
+"""
+function process_on_gpu(imagestack, args, kernelsize, dev_id, memory_per_frame, batch_cap,
+    attempt_frames::Ref{Int})
+  return on_device(dev_id) do
+    try
+      max_free_mem = CUDA.free_memory()
+      attempt_frames[] = frames_per_batch(size(imagestack, 4), memory_per_frame,
+        max_free_mem, batch_cap)
+      result = _process_with_batching(imagestack, args, kernelsize, max_free_mem;
+        use_gpu=true, max_batch_frames=batch_cap)
+      release_gpu_memory()
+      result
+    catch
+      # On this device, before the caller's is active again.
+      reclaim_failed_gpu_attempt()
+      rethrow()
+    end
+  end
 end
 
 """
@@ -408,7 +503,7 @@ function _getboxes_impl(args::GetBoxesArgs)
   gpu_succeeded = false
 
   empty_stack = size(imagestack, 4) == 0
-  coords = Matrix{Float32}[]
+  coords = Matrix{Float64}[]
   if !empty_stack && args.backend != :cpu && has_cuda()
     timeout = args.backend == :auto ? args.auto_timeout : args.gpu_timeout
     deadline = time() + timeout
@@ -453,21 +548,15 @@ function _getboxes_impl(args::GetBoxesArgs)
         !available && break
       end
 
-      attempt_batch_size = 1
+      attempt_frames = Ref(1)  # read after a failure
       try
-        CUDA.device!(dev_id)
-        max_free_mem = CUDA.free_memory()
-        attempt_batch_size = frames_per_batch(size(imagestack, 4), min_memory_needed,
-          max_free_mem, batch_cap)
-        coords, batch_size, n_batches, memory_per_batch = _process_with_batching(
-          imagestack, args, kernelsize, max_free_mem;
-          use_gpu=true, max_batch_frames=batch_cap)
-        release_gpu_memory()
+        coords, batch_size, n_batches, memory_per_batch = process_on_gpu(
+          imagestack, args, kernelsize, dev_id, min_memory_needed, batch_cap, attempt_frames)
         device_id = dev_id
         actual_backend = :gpu
         gpu_succeeded = true
       catch e
-        reclaim_failed_gpu_attempt()
+        attempt_batch_size = attempt_frames[]
         e isa InterruptException && rethrow()
         if !is_gpu_resource_error(e)
           args.backend == :gpu && rethrow()
@@ -514,7 +603,7 @@ function _getboxes_impl(args::GetBoxesArgs)
   # cannot be confused with a GPU fault or trigger the :auto CPU fallback.
   coords === nothing && validate_finite_pixels(args.imagestack)
 
-  maxcoords = empty_stack ? zeros(Float32, 0, 4) : removeoverlap(coords, args)
+  maxcoords = empty_stack ? zeros(0, 4) : removeoverlap(coords, args)
 
   boxstack, boxcoords = getboxstack(imagestack, maxcoords, args)
 
