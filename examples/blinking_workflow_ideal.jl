@@ -46,7 +46,7 @@ println()
 println("Step 2: Setting up simulation parameters...")
 
 # Simulation parameters for blinking SMLM (optimized for quick demo)
-sim_params = StaticSMLMParams(
+sim_params = StaticSMLMConfig(
     density = 0.3,          # 0.3 patterns per μm² (fast demo, ~200 patterns total)
     σ_psf = 0.13,           # 130nm PSF width
     nframes = 100,          # 100 frames of blinking
@@ -59,9 +59,9 @@ pattern = Nmer2D(n=8, d=0.15)
 
 # Fluorophore with blinking dynamics
 molecule = GenericFluor(
-    photons = 1500.0,       # 1500 photons per localization
-    k_off = 8.0,            # Off-switching rate (1/frames) - fast off
-    k_on = 0.08             # On-switching rate (1/frames) - sparse blinking
+    photons = 20000.0,      # photons per second: 1000 in a full 50 ms frame
+    k_off = 8.0,            # Off-switching rate (1/s): on for 2.5 frames on average
+    k_on = 0.08             # On-switching rate (1/s): sparse blinking
 )
 
 println("  Simulation:")
@@ -87,9 +87,10 @@ println()
 # ============================================================================
 println("Step 3: Simulating blinking SMLM data...")
 
-# Run simulation (returns pattern, smld_true, smld_noisy)
+# Run simulation; sim_info.smld_model holds the emitters at their true positions
 t_start = time()
-_, _, smld_ground_truth = simulate(sim_params; pattern=pattern, molecule=molecule, camera=camera)
+_, sim_info = simulate(sim_params; pattern=pattern, molecule=molecule, camera=camera)
+smld_ground_truth = sim_info.smld_model
 t_sim = time() - t_start
 
 n_emitters = length(smld_ground_truth.emitters)
@@ -118,7 +119,7 @@ psf = GaussianPSF(Float32(sim_params.σ_psf))
 
 # Generate images with Poisson noise and background
 t_start = time()
-images = gen_images(smld_ground_truth, psf;
+images, _ = gen_images(smld_ground_truth, psf;
     bg = 10.0,              # 10 photons/pixel background
     poisson_noise = true    # Add Poisson noise
 )
@@ -136,15 +137,15 @@ println()
 println("Step 5: Detecting spots with PSF-aware interface (physical units)...")
 
 println("  PSF sigma: $(sim_params.σ_psf) μm (= $(round(sim_params.σ_psf / pixel_size, digits=2)) pixels)")
-println("  Detection threshold: 50 photons (matched to framerate)")
+println("  Detection threshold: 300 photons (a full frame gives 1000)")
 println()
 
 # Detect using PSF-aware interface with physical units
 (roi_batch, info) = getboxes(images, camera;
     psf_sigma = sim_params.σ_psf,  # PSF sigma in microns (auto-converts to pixels)
-    min_photons = 50.0,             # Photon threshold (auto-converts to intensity)
+    min_photons = 300.0,             # Photon threshold (auto-converts to intensity)
     boxsize = 11,                   # 11×11 pixel ROIs
-    overlap = 3.0,                  # Max 3 pixel overlap
+    overlap = 3.0,                  # local-maximum window of 11 - 3 = 8 pixels
     backend = :cpu                   # Use :auto for GPU acceleration
 )
 t_detect = info.elapsed_s
@@ -153,7 +154,7 @@ n_detected = length(roi_batch)
 
 println("  Detection complete ($(round(t_detect * 1000, digits=1)) ms)")
 println("  Detected ROIs: $n_detected")
-println("  Detection rate: $(round(n_detected / n_emitters * 100, digits=1))%")
+println("  Boxes per simulated emitter: $(round(n_detected / n_emitters * 100, digits=1))%")
 println()
 
 # ============================================================================
@@ -214,15 +215,15 @@ psf_sigma_pixels_calc = sim_params.σ_psf / pixel_size
 
 println("Detection (PSF-aware interface):")
 println("  PSF sigma: $(sim_params.σ_psf) μm (= $(round(psf_sigma_pixels_calc, digits=2)) pixels)")
-println("  Photon threshold: 50.0")
+println("  Photon threshold: 300.0")
 println("  → DoG sigma_small: $(round(1.0 * psf_sigma_pixels_calc, digits=2)) pixels")
 println("  → DoG sigma_large: $(round(2.0 * psf_sigma_pixels_calc, digits=2)) pixels")
-println("  → Intensity threshold: $(round(SMLMBoxer.photons_to_dog_threshold(50.0, psf_sigma_pixels_calc), digits=2)) ADU")
+println("  → Intensity threshold: $(round(SMLMBoxer.photons_to_dog_threshold(300.0, psf_sigma_pixels_calc), digits=2)) photons")
 println()
 
 println("Results:")
 println("  Detected: $n_detected")
-println("  Detection rate: $(round(n_detected / n_emitters * 100, digits=1))%")
+println("  Boxes per simulated emitter: $(round(n_detected / n_emitters * 100, digits=1))%")
 println("  Processing time: $(round(t_detect * 1000, digits=1)) ms")
 println("  Throughput: $(round(sim_params.nframes / t_detect, digits=1)) frames/sec")
 println()
@@ -326,15 +327,15 @@ open(stats_filename, "w") do io
 
     println(io, "DETECTION (PSF-AWARE):")
     println(io, "  PSF sigma: $(sim_params.σ_psf) μm (= $(round(psf_sigma_pixels_calc, digits=2)) pixels)")
-    println(io, "  Photon threshold: 50.0")
+    println(io, "  Photon threshold: 300.0")
     println(io, "  DoG sigma_small: $(round(1.0 * psf_sigma_pixels_calc, digits=2)) pixels")
     println(io, "  DoG sigma_large: $(round(2.0 * psf_sigma_pixels_calc, digits=2)) pixels")
-    println(io, "  Intensity threshold: $(round(SMLMBoxer.photons_to_dog_threshold(50.0, psf_sigma_pixels_calc), digits=2)) ADU")
+    println(io, "  Intensity threshold: $(round(SMLMBoxer.photons_to_dog_threshold(300.0, psf_sigma_pixels_calc), digits=2)) photons")
     println(io)
 
     println(io, "RESULTS:")
     println(io, "  Detected ROIs: $n_detected")
-    println(io, "  Detection rate: $(round(n_detected / n_emitters * 100, digits=1))%")
+    println(io, "  Boxes per simulated emitter: $(round(n_detected / n_emitters * 100, digits=1))%")
     if !isempty(detection_rates)
         println(io, "  Per-frame detection rate (mean): $(round(mean(detection_rates) * 100, digits=1))%")
         println(io, "  Per-frame detection rate (std): $(round(std(detection_rates) * 100, digits=1))%")

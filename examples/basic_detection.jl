@@ -47,9 +47,8 @@ for i in 1:n_emitters_per_axis
             x, y,           # position (μm)
             photons, bg,    # photons and background
             0.0, 0.0,       # uncertainties (not used for simulation)
-            0.0, 0.0,       # uncertainties
-            1,              # frame
-            1, 0, length(emitters)+1  # dataset, track_id, id
+            0.0, 0.0;       # uncertainties
+            frame = 1, id = length(emitters) + 1
         ))
     end
 end
@@ -83,11 +82,13 @@ println("  PSF: Gaussian with σ = 0.13 μm")
 
 # Generate clean image (no noise)
 println("  Generating clean image...")
-img_clean = Float32.(gen_images(smld, psf, bg=10.0))
+images, _ = gen_images(smld, psf; bg=10.0)
+img_clean = Float32.(images)
 
 # Generate noisy image (Poisson + readnoise)
 println("  Generating noisy image (Poisson + readnoise)...")
-img_noisy = Float32.(gen_images(smld, psf, poisson_noise=true, bg=10.0))
+images, _ = gen_images(smld, psf; poisson_noise=true, bg=10.0)
+img_noisy = Float32.(images)
 
 println("  Image size: $(size(img_noisy))")
 println("  Signal range: [$(round(minimum(img_noisy), digits=1)), $(round(maximum(img_noisy), digits=1))] ADU")

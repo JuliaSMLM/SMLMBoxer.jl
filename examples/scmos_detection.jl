@@ -73,21 +73,21 @@ for _ in 1:n_low_noise
     photons = 800.0 + 400.0 * rand()
 
     push!(emitters, Emitter2DFit{Float64}(
-        x, y, photons, 10.0, 0.0, 0.0, 0.0, 0.0,
-        1, 1, 0, length(emitters)+1
+        x, y, photons, 10.0, 0.0, 0.0, 0.0, 0.0;
+        frame = 1, id = length(emitters) + 1
     ))
 end
 
 # High-noise region (right third)
 n_high_noise = 25
 for _ in 1:n_high_noise
-    x = Float64(5*box_size/6 + (box_size/3 - 2.0) * rand())  # Right third
+    x = Float64(2*box_size/3 + (box_size/3 - 2.0) * rand())  # Right third
     y = Float64(2.0 + (box_size - 4.0) * rand())
     photons = 800.0 + 400.0 * rand()
 
     push!(emitters, Emitter2DFit{Float64}(
-        x, y, photons, 10.0, 0.0, 0.0, 0.0, 0.0,
-        1, 1, 0, length(emitters)+1
+        x, y, photons, 10.0, 0.0, 0.0, 0.0, 0.0;
+        frame = 1, id = length(emitters) + 1
     ))
 end
 
@@ -105,7 +105,8 @@ smld = BasicSMLD(emitters, camera_scmos, 1, 1)
 psf = GaussianPSF(0.13f0)  # σ = 130 nm
 
 println("  Generating noisy sCMOS image...")
-img_scmos = Float32.(gen_images(smld, psf, camera_noise=true, bg=10.0))
+images, _ = gen_images(smld, psf; camera_noise=true, bg=10.0)
+img_scmos = Float32.(images)
 
 println("  Image size: $(size(img_scmos))")
 println("  Value range: [$(round(minimum(img_scmos), digits=1)), $(round(maximum(img_scmos), digits=1))] ADU")
@@ -208,7 +209,7 @@ println("  Camera: $(typeof(roi_batch.camera))")
 println()
 
 println("Variance-Weighted Filtering:")
-println("  ✓ Each pixel weighted by inverse variance in ADU²: (gain/readnoise)²")
+println("  ✓ Each pixel weighted by inverse variance in photons²: (qe/readnoise)²")
 println("  ✓ Low-noise pixels contribute more to detection")
 println("  ✓ High-noise pixels down-weighted, reducing false positives")
 println("  ✓ GPU-accelerated via KernelAbstractions.jl")

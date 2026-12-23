@@ -8,3 +8,4 @@
 .vscode/*
 /dev/Manifest.toml
 /dev/output/
+/examples/output/

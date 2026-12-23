@@ -157,7 +157,7 @@ For expert users who want precise control over filter parameters.
 (roi_batch, info) = getboxes(imagestack;
     sigma_small = 1.5,  # Small Gaussian sigma (pixels)
     sigma_large = 3.0,  # Large Gaussian sigma (pixels)
-    minval = 15.0,      # DoG intensity threshold
+    minval = 5.0,       # DoG threshold, in the image's units (ADU here)
     boxsize = 9,
     overlap = 2.0)
 

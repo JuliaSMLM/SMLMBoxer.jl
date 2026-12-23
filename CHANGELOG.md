@@ -9,6 +9,26 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 ## [Unreleased]
 
 ### Fixed
+- On a computer with more than one GPU, `getboxes` left the caller's task, and the default for
+  new tasks, on the GPU it had chosen (the one with the most free memory). The caller's own
+  GPU arrays then failed with `ArgumentError: cannot take the GPU address of inaccessible device
+  memory`. The caller's active GPU is now the same after the call.
+- A cropped, strided or permuted view of a `CuArray` raised an error on every backend, and a
+  Float32 image of an array type other than Base's own (such as a lazily read file) raised a
+  kernel compilation error. Both are now copied to an `Array` and give the same boxes as it.
+- Frame numbers above 2^24 (16,777,216) in one stack were rounded to a multiple of 2, 4, ...:
+  detections in frame 16,777,217 were cut from, and reported in, frame 16,777,216. They are exact.
+  Joining the detections of that many frames also no longer stalls.
+- NNlib is required from 0.9.55. Earlier versions allocated, for each CPU thread, the image size
+  times the number of filter pixels: about 1.9 GiB for one 1024 x 1024 frame with 4 threads at a
+  large sigma of 2.7 pixels, against an estimate of 24 MiB, so CPU detection on large frames could
+  run out of memory.
+- `recommend_batch_size` raises `ArgumentError` for a `backend` other than `:cpu`, `:gpu` or
+  `:auto`, which it treated as a GPU request, and for a `memory_fraction` outside (0, 1].
+- The scripts in `examples/` run again with SMLMSim 0.7. The two blinking examples simulated
+  emitters of at most 75 photons per frame, so most of their boxes were noise; they now simulate
+  1000 and detect at 300. The documentation's direct-interface example used a threshold above
+  its own spots and found nothing.
 - With an `SCMOSCamera`, PSF-aware detection (`psf_sigma` with `min_photons`) now works in
   photons per pixel: each pixel becomes `(adu - offset) * gain / qe`, weighted by the
   variance `(readnoise / qe)^2`, and the threshold needs no gain conversion. 0.4.0 converted

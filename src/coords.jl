@@ -7,26 +7,27 @@ Get coordinates of all non-zero pixels in input stack
 - `imagestack`: Input image stack
 
 # Returns
-- `coords`: List of coords for each frame (always Float32)
+- `coords`: List of coords for each frame (Float64: Float32 cannot
+  hold every frame number above 2^24)
 """
 function maxima2coords(imagestack::AbstractArray{T}) where T<:Real
 
     nframes = size(imagestack, 4)
-    coords = Vector{Matrix{Float32}}(undef, nframes)
+    coords = Vector{Matrix{Float64}}(undef, nframes)
 
     # Count the number of non-zero elements in each frame
     nboxes = sum(!iszero, imagestack, dims=(1, 2))
 
     for f in 1:nframes
-        coords[f] = zeros(Float32, nboxes[f], 4)
+        coords[f] = zeros(Float64, nboxes[f], 4)
         idx_coords = 1
         for j in axes(imagestack, 2)
             for i in axes(imagestack, 1)
                 if imagestack[i, j, 1, f] != 0
                     # Fill in the output array
-                    coords[f][idx_coords, 1] = Float32(i)
-                    coords[f][idx_coords, 2] = Float32(j)
-                    coords[f][idx_coords, 3] = Float32(f)
+                    coords[f][idx_coords, 1] = i
+                    coords[f][idx_coords, 2] = j
+                    coords[f][idx_coords, 3] = f
                     coords[f][idx_coords, 4] = imagestack[i, j, 1, f]
                     idx_coords += 1
                 end
@@ -49,7 +50,7 @@ transfers only the sparse indices and values (~1.2 MB for ~100K maxima).
 - `localmaximage`: 4D CuArray (nrows, ncols, 1, nframes) with nonzero values at maxima
 
 # Returns
-- `coords`: Vector{Matrix{Float32}} — same format as `maxima2coords`
+- `coords`: Vector{Matrix{Float64}} — same format as `maxima2coords`
 """
 function _gpu_maxima2coords(localmaximage::CuArray{T}) where T<:Real
     nrows, ncols, _, nframes = size(localmaximage)
@@ -67,7 +68,7 @@ function _gpu_maxima2coords(localmaximage::CuArray{T}) where T<:Real
 
         if isempty(nz_indices)
             completed = true
-            return [zeros(Float32, 0, 4) for _ in 1:nframes]
+            return [zeros(Float64, 0, 4) for _ in 1:nframes]
         end
 
         nz_values = flat[nz_indices]
@@ -84,7 +85,7 @@ function _gpu_maxima2coords(localmaximage::CuArray{T}) where T<:Real
     ci = CartesianIndices((nrows, ncols, 1, nframes))
 
     # Build per-frame coordinate matrices
-    coords = Vector{Matrix{Float32}}(undef, nframes)
+    coords = Vector{Matrix{Float64}}(undef, nframes)
 
     # Count per frame first
     frame_counts = zeros(Int, nframes)
@@ -96,16 +97,16 @@ function _gpu_maxima2coords(localmaximage::CuArray{T}) where T<:Real
     # Allocate and fill
     frame_pos = ones(Int, nframes)
     for f in 1:nframes
-        coords[f] = zeros(Float32, frame_counts[f], 4)
+        coords[f] = zeros(Float64, frame_counts[f], 4)
     end
 
     for (k, idx) in enumerate(nz_indices_cpu)
         i, j, _, f = Tuple(ci[idx])
         pos = frame_pos[f]
-        coords[f][pos, 1] = Float32(i)
-        coords[f][pos, 2] = Float32(j)
-        coords[f][pos, 3] = Float32(f)
-        coords[f][pos, 4] = Float32(nz_values_cpu[k])
+        coords[f][pos, 1] = i
+        coords[f][pos, 2] = j
+        coords[f][pos, 3] = f
+        coords[f][pos, 4] = nz_values_cpu[k]
         frame_pos[f] = pos + 1
     end
 
@@ -128,7 +129,7 @@ clamped-corner selection.
 # Returns
 - `coords`: Matrix of (row, col, frame, filtered intensity) with overlaps removed
 """
-function removeoverlap(coords::Vector{Matrix{Float32}}, kwargs::GetBoxesArgs)
+function removeoverlap(coords::Vector{<:Matrix{<:AbstractFloat}}, kwargs::GetBoxesArgs)
     k = floor(Int, max(3, kwargs.boxsize - kwargs.overlap))
     separation = cld(k, 2)
     for f in eachindex(coords)
@@ -159,5 +160,5 @@ function removeoverlap(coords::Vector{Matrix{Float32}}, kwargs::GetBoxesArgs)
         end
         coords[f] = coords[f][keep, :]
     end
-    return vcat(coords...)
+    return reduce(vcat, coords)
 end
