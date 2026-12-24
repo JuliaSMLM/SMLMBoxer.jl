@@ -193,7 +193,8 @@ After clamping, keep the brightest filtered detection per corner and frame.
 **Kwargs (kwargs-based convention):**
 
 *PSF-Aware Interface (Recommended):*
-- `psf_sigma::Real` - PSF sigma in microns (requires camera for pixel size conversion)
+- `psf_sigma::Real` - PSF sigma in microns, the unit of the camera's pixel edges (requires camera
+  for pixel size conversion). Outside about 0.09 to 100 pixels the units differ: `ArgumentError`
 - `min_photons::Union{Real,Nothing}` - Photon threshold (default: nothing; 500.0 with psf_sigma). A noise-free,
   pixel-integrated Gaussian centered on a pixel just reaches the threshold at this
   count. See `BoxerConfig` for subpixel-position effects.

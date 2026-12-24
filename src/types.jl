@@ -27,8 +27,10 @@ Use either PSF-aware interface (psf_sigma + min_photons) or advanced interface
 # Fields
 
 ## PSF-Aware Interface (Recommended)
-- `psf_sigma::Union{Float64,Nothing}`: PSF sigma in microns (e.g., 0.13 for 130nm PSF).
-  Must be finite and > 0. Requires a camera with uniform square pixels
+- `psf_sigma::Union{Float64,Nothing}`: PSF sigma in microns (e.g., 0.13 for 130nm PSF), the unit
+  of the camera's pixel edges. Must be finite and > 0, and between about 0.09 and 100 pixels
+  (outside, `psf_sigma` and the camera are in different units, and `getboxes` raises
+  `ArgumentError`). Requires a camera with uniform square pixels
   (relative tolerance 1e-4); otherwise use sigma_small/sigma_large in pixels. When set, overrides sigma_small/sigma_large/minval.
 - `min_photons::Union{Float64,Nothing}`: Positive finite photon threshold. Defaults to
   `nothing`; requires `psf_sigma`. With `psf_sigma`, omission stores 500.0. A noise-free,
@@ -422,6 +424,7 @@ mutable struct GetBoxesArgs
         end
         σ_small < σ_large || throw(ArgumentError(
             "sigma_small=$σ_small must remain smaller than sigma_large=$σ_large in Float32"))
+        check_filter_width(σ_small, σ_large, psf_sigma, camera)
         if psf_sigma !== nothing
             min_val = photons_to_dog_threshold(min_photons, psf_sigma_pixels;
                 effective_gain=1.0f0, variance_weighted=camera isa SCMOSCamera)
@@ -435,6 +438,29 @@ mutable struct GetBoxesArgs
             initial_use_gpu, backend, Float64(auto_timeout), Float64(gpu_timeout), on_wait,
             check_pixels, detect_in_photons)
     end
+end
+
+"""
+    check_filter_width(σ_small, σ_large, psf_sigma, camera)
+
+Reject widths in pixels that only a wrong unit gives, which otherwise found no boxes or took
+minutes on a small image. Below about 0.17 pixel, the large Gaussian gives a pixel's neighbors no
+weight in Float32: both Gaussians are the same single pixel and their difference is 0 everywhere.
+A PSF of more than 100 pixels needs a filter of more than 800 x 800 pixels.
+"""
+function check_filter_width(σ_small::Float32, σ_large::Float32, psf_sigma, camera)
+    too_narrow = 1f0 + exp(-1 / (2 * σ_large^2)) == 1f0
+    if psf_sigma === nothing
+        too_narrow && throw(ArgumentError(
+            "sigma_large=$σ_large is too narrow: the filter is 0 everywhere. sigma_small and " *
+            "sigma_large are in pixels"))
+    elseif too_narrow || σ_small > 100
+        throw(ArgumentError(
+            "psf_sigma=$psf_sigma is $σ_small pixels at this camera's pixel size of " *
+            "$(get_pixel_size(camera)); psf_sigma and the camera's pixel edges must be in the " *
+            "same unit, micrometers"))
+    end
+    return nothing
 end
 
 """Reject sCMOS calibration values that make inverse-variance filtering undefined."""
@@ -491,6 +517,23 @@ function get_variance_map(camera::SCMOSCamera{T}, imagesize::Tuple{Int,Int}; pho
     else
         return fill(Float32((S(camera.readnoise) / S(divisor))^2), imagesize)
     end
+end
+
+"""
+    get_weighting_variance(camera::SCMOSCamera, imagesize; photons=false)
+
+The variance map the sCMOS filter divides by: `get_variance_map`, unless its smallest value is so
+far from 1 that the weights `1 / variance` leave Float32's range, where the filter gave NaN and no
+boxes (a readnoise of 1e-18 e⁻, say). Only the ratios of the weights matter, so such a map is
+rescaled to a median of 1, its ratios limited to 1e24.
+"""
+function get_weighting_variance(camera::SCMOSCamera, imagesize::Tuple{Int,Int}; photons::Bool=false)
+    variance = get_variance_map(camera, imagesize; photons)
+    1f-24 <= minimum(variance) < Inf32 && return variance
+    noise = Float64.(camera.readnoise) ./ Float64.(photons ? camera.qe : camera.gain)
+    noise isa Real && return ones(Float32, imagesize)
+    median = partialsort(vec(noise), cld(length(noise), 2))
+    return Float32.(clamp.((noise ./ median).^2, 1e-24, 1e24))
 end
 
 """

@@ -168,8 +168,8 @@ function count_by_region(roi_batch, box_size, pixel_size)
     for i in 1:length(roi_batch)
         x_corner = roi_batch.x_corners[i]
         # Convert corner to approximate center position
-        x_center_pixel = x_corner + roi_batch.roi_size ÷ 2
-        x_center_micron = (x_center_pixel - 1) * pixel_size
+        x_center_pixel = x_corner + (roi_batch.roi_size - 1) ÷ 2
+        x_center_micron = (x_center_pixel - 0.5) * pixel_size
 
         if x_center_micron < box_size / 2
             low += 1

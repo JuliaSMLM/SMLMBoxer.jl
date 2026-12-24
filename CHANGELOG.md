@@ -9,6 +9,21 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 ## [Unreleased]
 
 ### Fixed
+- A `psf_sigma` in another unit than the camera's pixel edges raises `ArgumentError`. Micrometers
+  with a camera in nanometers gave no boxes and no message, and nanometers with a camera in
+  micrometers built a filter thousands of pixels wide, which took minutes on a 48 x 48 image. The
+  limits are about 0.09 and 100 pixels. The direct interface raises `ArgumentError` for a `sigma_large` below about
+  0.17 pixel, whose filter is 0 everywhere. Data described in nanometers throughout gives the
+  same boxes as in micrometers, as before.
+- An sCMOS read noise below about 1e-17 e⁻, such as a very small number standing for "no read
+  noise", passed the check for positive values but gave no boxes: the weights left Float32's
+  range. It gives the same boxes as any other uniform read noise.
+- A GPU batch holds at most 2^31 - 1 pixels. With CUDA.jl before 6.5, on a GPU with more than about
+  52 GB free, detections beyond that pixel of a larger batch were lost.
+- The documentation's conversion of boxes to positions was one pixel off for even box sizes and
+  ignored the position of a cropped camera. Its quality filter kept nearly every box of pure noise,
+  because it took the noise from each box's darkest pixels. Its filter-width example called the
+  width with the most boxes the best one, and left the examples after it an empty result.
 - On a computer with more than one GPU, `getboxes` left the caller's task, and the default for
   new tasks, on the GPU it had chosen (the one with the most free memory). The caller's own
   GPU arrays then failed with `ArgumentError: cannot take the GPU address of inaccessible device
