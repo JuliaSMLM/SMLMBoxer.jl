@@ -37,7 +37,8 @@ Use either PSF-aware interface (psf_sigma + min_photons) or advanced interface
   pixel-integrated Gaussian centered on a pixel just reaches the threshold at this
   photon count. A spot centered on a pixel corner needs more photons, about 1.1× at a
   PSF sigma of 1.35 pixels (0.135 µm on 0.1 µm pixels), 1.2× at 1 pixel and
-  1.5× at 0.7 pixel.
+  1.5× at 0.7 pixel. Within a few pixels of the image border the factor is 0.9 to 1.25 at
+  1.3 pixels.
 
 ## Advanced Interface (Direct Control)
 Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be finite.

@@ -14,7 +14,7 @@ ROI batch with location tracking and processing metadata.
   images on a GPU, and other element types, are first copied to a host Float32 array.
 - `camera::Union{AbstractCamera,Nothing}`: Optional camera object (IdealCamera or SCMOSCamera) from SMLMData.
   If not provided, an IdealCamera of the image's size with 1 um pixels is created
-  (coordinates in um equal pixels).
+  (coordinates in um equal pixels). `psf_sigma` needs a camera given here.
   The image's (rows, columns) must match the camera's pixel edges, otherwise raises
   `DimensionMismatch`. Crop the camera together with the image.
 
@@ -136,7 +136,7 @@ For direct parameters, variance = (readnoise / gain)² in ADU²
 - Low-noise pixels receive high weight (strong influence on detection)
 - High-noise pixels receive low weight (reduced influence, avoiding false positives)
 
-This significantly improves detection sensitivity in sCMOS data with spatially-varying noise.
+The weights use the read noise only, not the shot noise of background and signal.
 
 **GPU Acceleration:** Variance-weighted filtering uses KernelAbstractions.jl for device-agnostic
 computation. The same kernel code runs on both CPU and GPU, automatically selected based on `backend`.
@@ -149,8 +149,10 @@ The convolution runs as a KernelAbstractions kernel on the GPU, or via NNlib on 
 depending on `backend`. At image edges, each Gaussian is normalized by its in-bounds
 weights, as in the sCMOS path. Interior pixels retain the original convolution values.
 
-After filtering, local maxima above `minval` are identified. Maxima sharing a
-max-pool window have equal intensities; keep the earlier detection.
+After filtering, local maxima above `minval` are identified. Of two equal maxima in one
+window, the earlier detection is kept. The window covers k pixels per axis (see `overlap`); an
+even k reaches one pixel farther right and down than left and up, so a mirrored image can give
+slightly different boxes.
 Boxes use `clamp(center - (boxsize - 1) ÷ 2, 1, image_size - boxsize + 1)` on each axis.
 After clamping, only the brightest filtered detection per corner and frame is kept.
 

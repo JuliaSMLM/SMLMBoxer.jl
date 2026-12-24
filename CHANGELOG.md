@@ -55,7 +55,7 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   offset must be finite.
   **Boxes change** on PSF-aware sCMOS calls with any offset, gain or QE map (not a readnoise
   map): the per-pixel offset no longer enters the filter as signal, and `min_photons` now
-  means the same photon count on every pixel. On simulated frames (SMLMSim camera noise, PSF
+  means the same photon count on every pixel of an offset or gain map. On simulated frames (SMLMSim camera noise, PSF
   sigma 1.35 pixels, `min_photons` 200 and 500), about 2% of boxes are replaced with an offset
   map of 3 ADU standard deviation, about 3% with a QE map of 3% spread, and about 5% with a
   gain map of 5% spread; the count stays within 0.2%. Scalar calibration and readnoise maps

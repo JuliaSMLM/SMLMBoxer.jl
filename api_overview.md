@@ -417,8 +417,7 @@ These functions are documented but not part of the public API. Use at your own r
 ### Detection Pipeline
 1. **Filtering**: Apply DoG filter (standard or variance-weighted based on camera type)
 2. **Local Maxima**: Find peaks above threshold using max pooling
-3. **Overlap Removal**: Maxima sharing a max-pool window have equal intensities;
-   the earlier detection is kept
+3. **Overlap Removal**: Of two equal maxima in one max-pool window, the earlier detection is kept
 4. **Box Extraction**: Clamp corners and retain one box per corner and frame,
    keeping the brightest filtered detection
 5. **ROIBatch Construction**: Package results with camera calibration
@@ -462,7 +461,7 @@ varsum = sum(gaussian_weight / variance[ii,jj])
 output[i,j] = weightsum / varsum
 ```
 
-Implements optimal inverse variance weighting for spatially-varying noise.
+The weights use the read noise only, not the shot noise of background and signal.
 
 ## Performance Notes
 

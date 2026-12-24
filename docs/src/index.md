@@ -10,7 +10,7 @@ SMLMBoxer.jl is a high-performance Julia package for detecting particles and blo
 
 - **PSF-Aware Detection**: Automatic parameter tuning based on PSF characteristics and photon thresholds
 - **GPU Acceleration**: NVIDIA GPUs through CUDA.jl and KernelAbstractions kernels (NNlib on CPU) for fast processing of large image stacks
-- **Variance-Weighted Filtering**: Optimal detection in sCMOS data with spatially-varying noise
+- **Variance-Weighted Filtering**: sCMOS pixels are weighted by the inverse of their read-noise variance
 - **ROIBatch Integration**: Seamless integration with SMLMData.jl coordinate system
 - **Flexible Interface**: Both user-friendly PSF-aware and expert-level direct control modes
 - **KernelAbstractions Kernels**: GPU filtering and pooling, and sCMOS filtering on both CPU and GPU
@@ -127,12 +127,12 @@ The `getboxes()` function implements a multi-stage blob detection pipeline:
    still come from the caller's ADU image. With either interface:
    - Low-noise pixels receive high weight (strong influence)
    - High-noise pixels receive low weight (reduced false positives)
-   - Implements optimal detection theory for spatially-varying noise
+   - The weights use the read noise only, not the shot noise of background and signal
 
 3. **Local Maxima Detection**: Identifies peaks in the filtered image above the threshold
 
-4. **Overlap Removal**: Detections sharing a max-pool window have equal intensities;
-   the earlier detection is kept. With
+4. **Overlap Removal**: Of two equal maxima in one max-pool window, the earlier detection
+   is kept. With
    `k = max(3, floor(Int, boxsize - overlap))`, detections are at least `cld(k, 2)`
    pixels apart along either axis.
 

@@ -86,7 +86,7 @@ GPU scheduling uses NVML polling to avoid OOM during device discovery in multi-p
 | Standard DoG | `IdealCamera` | NNlib on CPU, KernelAbstractions kernel on GPU | Uniform noise, simulated data |
 | Variance-weighted DoG | `SCMOSCamera` | Inverse-variance weighting via KernelAbstractions | Spatially-varying readnoise |
 
-Variance weighting is automatic when an `SCMOSCamera` is provided — low-noise pixels get high weight, high-noise pixels get reduced influence.
+Variance weighting is automatic when an `SCMOSCamera` is provided — low-noise pixels get high weight, high-noise pixels get reduced influence. The weights use the read noise only, not the shot noise.
 PSF-aware detection converts ADU to photons per pixel and uses `(readnoise / qe)^2`
 in photons². Direct detection retains `(readnoise / gain)^2` in ADU².
 SMLMData's gain is in e⁻/ADU; calibration can be scalar or mapped.
@@ -109,9 +109,12 @@ field or pixels at fault:
 
 With an `SCMOSCamera`, the PSF-aware path detects in photons per pixel,
 `(adu - offset) * gain / qe`, so `min_photons` means the same number of photons at every pixel
-of an offset, gain or QE map (0.4.0 filtered the raw counts and converted the threshold with the
-mean gain and QE, so such cameras now get somewhat different boxes; see the CHANGELOG). Boxes are still cut from the ADU image. The direct interface
-filters the image as given, and `minval` stays in its units.
+of an offset or gain map (0.4.0 filtered the raw counts and converted the threshold with the
+mean gain and QE, so such cameras now get somewhat different boxes; see the CHANGELOG). A read-noise
+or QE map also changes the weights, and with them the threshold of a single spot: a spot centered
+on a pixel with twice the read noise of its neighbors needs 1.08 times `min_photons` at a PSF sigma
+of 1.3 pixels, and 1.15 times at 1 pixel. Boxes are still cut from the ADU image. The direct
+interface filters the image as given, and `minval` stays in its units.
 
 **PSF-aware (recommended)** — physical units, automatic filter configuration:
 
@@ -143,8 +146,9 @@ which real spots pass it.
 
 `overlap` sets the local-maximum window `k = max(3, floor(Int, boxsize - overlap))`.
 Detections are at least `cld(k, 2)` pixels apart along either axis; raising `overlap`
-allows closer neighbors. Detections sharing a window have equal intensities;
-the earlier detection is kept.
+allows closer neighbors. Of two equal maxima in one window, the earlier detection is kept.
+An even `k` reaches one pixel farther right and down than left and up, so a mirrored image can
+give slightly different boxes; `boxsize - overlap` odd avoids that.
 
 ## Output Format
 
