@@ -101,8 +101,9 @@ field or pixels at fault:
   `ROIBatch`.
 - An `SCMOSCamera` needs finite, positive `readnoise`, `gain` and `qe`, scalar or per pixel.
   For a noise-free readout, use an `IdealCamera` with the image in photons. In a read-noise map, a
-  very large value makes the filter ignore a bad pixel; a very small one gives it nearly all the
-  weight and hides the spots around it.
+  large value (1e4 to 1e6 e⁻) makes the filter ignore a bad pixel or a small cluster; a very small
+  one gives it nearly all the weight and hides the spots around it. A bad region as wide as the
+  filter (about 7 times the PSF sigma) can still give boxes: drop those after the call.
 - `psf_sigma` must be in the unit of the camera's pixel edges. A PSF below about 0.09 or above 100
   pixels raises, and one below 0.3 pixel warns. A direct `sigma_large` must be at least about 0.17.
 - `min_photons` needs `psf_sigma` (with `psf_sigma` alone, 500 is used), and `psf_sigma` needs a

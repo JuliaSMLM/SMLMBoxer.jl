@@ -19,7 +19,8 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 - An sCMOS read noise below about 1e-17 e⁻, such as a very small number standing for "no read
   noise", passed the check for positive values but gave no boxes: the weights left Float32's
   range. It gives the same boxes as any other uniform read noise. A region of a map above about
-  1e19 e⁻ also gave none.
+  1e19 e⁻ also gave none; it now gives boxes as a region at any other large value does, so such a
+  value no longer keeps boxes out of a bad region.
 - A GPU batch holds fewer than 2^31 pixels. With CUDA.jl before 6.5, on a GPU with more than about
   52 GB free, detections beyond that pixel of a larger batch were lost.
 - The documentation's conversion of boxes to positions was one pixel off for even box sizes and

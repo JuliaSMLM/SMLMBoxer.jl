@@ -9,8 +9,10 @@ returns an empty ROIBatch and BoxesInfo. Non-finite pixels raise ArgumentError w
 the count and first (row, col, frame), including under :auto. Integer inputs skip the scan.
 For SCMOSCamera, every readnoise, gain and qe value must be finite and > 0; errors
 name the field and affected pixel count. For a noise-free readout, use IdealCamera
-with the image in photons. In a readnoise map, a very large value makes the filter ignore a bad
-pixel; a very small one gives it nearly all the weight and hides the spots around it.
+with the image in photons. In a readnoise map, a large value (1e4 to 1e6 e⁻) makes the filter
+ignore a bad pixel or a small cluster; a very small one gives it nearly all the weight and hides
+the spots around it. A bad region as wide as the filter (about 7 times the PSF sigma) can still
+give boxes: drop those after the call.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
 photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
@@ -529,13 +531,15 @@ end
 
 The variance map the sCMOS filter divides by: `get_variance_map`, unless a value is so far from 1
 that a weight `1 / variance` leaves Float32's range, where the filter gave NaN and no boxes (a
-readnoise of 1e-18 e⁻, or a region of the map at 1e20). Only the ratios of the weights matter, so such a map is
-rescaled to a median of 1, its ratios limited to 1e24.
+readnoise of 1e-18 e⁻, or a region of the map at 1e20). Such values are limited, which leaves the
+other pixels' weights as they are. If every value is out of range, the map is rescaled to a median
+of 1: only the ratios of the weights matter.
 """
 function get_weighting_variance(camera::SCMOSCamera, imagesize::Tuple{Int,Int}; photons::Bool=false)
     variance = get_variance_map(camera, imagesize; photons)
-    smallest, largest = extrema(variance)
-    1f-24 <= smallest && largest < Inf32 && return variance
+    usable(v) = 1f-24 <= v < Inf32
+    all(usable, variance) && return variance
+    any(usable, variance) && return clamp.(variance, 1f-24, 1f30)
     noise = Float64.(camera.readnoise) ./ Float64.(photons ? camera.qe : camera.gain)
     noise isa Real && return ones(Float32, imagesize)
     median = partialsort(vec(noise), cld(length(noise), 2))

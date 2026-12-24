@@ -41,6 +41,7 @@ end
             end
             if cam isa Exception
                 @test cam isa Union{ArgumentError,DomainError}
+                @test field === :qe
                 @test bad != 0  # still a camera, so that getboxes' own check is reached
                 continue
             end

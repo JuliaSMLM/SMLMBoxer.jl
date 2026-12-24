@@ -73,6 +73,15 @@ boxes(roi) = sort(collect(zip(Int.(roi.y_corners), Int.(roi.x_corners), Int.(roi
         high = fill(1.5, n, n)
         high[1:24, 1:24] .= 1e20
         @test find(adu, scmos(0.1, high); psf_sigma=0.13, min_photons=500) == expected
+        # Out-of-range values, even on more than half the map, leave the other pixels' weights.
+        for extreme in (1e20, 1e-20)
+            mostly = 1.5 .* exp.(0.35 .* randn(n, n))
+            ordinary = SMLMBoxer.get_variance_map(scmos(0.1, mostly), (n, n))
+            mostly[:, 1:30] .= extreme
+            weighting = SMLMBoxer.get_weighting_variance(scmos(0.1, mostly), (n, n))
+            @test weighting[:, 31:end] == ordinary[:, 31:end]
+            @test all(isfinite, weighting) && all(isfinite, 1 ./ weighting)
+        end
         # One pixel far below the rest: the weights stay finite.
         map1[5, 5] = 1e-25
         @test all(isfinite, 1 ./ SMLMBoxer.get_weighting_variance(scmos(0.1, map1), (n, n)))

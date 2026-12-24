@@ -194,7 +194,8 @@ After clamping, keep the brightest filtered detection per corner and frame.
 
 *PSF-Aware Interface (Recommended):*
 - `psf_sigma::Real` - PSF sigma in microns, the unit of the camera's pixel edges (requires camera
-  for pixel size conversion). Outside about 0.09 to 100 pixels the units differ: `ArgumentError`
+  for pixel size conversion). Outside about 0.09 to 100 pixels the units differ: `ArgumentError`;
+  below 0.3 pixel a warning
 - `min_photons::Union{Real,Nothing}` - Photon threshold (default: nothing; 500.0 with psf_sigma). A noise-free,
   pixel-integrated Gaussian centered on a pixel just reaches the threshold at this
   count. See `BoxerConfig` for subpixel-position effects.
