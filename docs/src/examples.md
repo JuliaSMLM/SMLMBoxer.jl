@@ -292,8 +292,8 @@ x_centers = roi_batch.x_corners .+ center_offset
 y_centers = roi_batch.y_corners .+ center_offset
 
 # Convert to physical coordinates (µm) with the camera's own pixel centers, which also holds for a
-# cropped camera, whose first edge is not 0
-pixel_centers_x, pixel_centers_y = get_pixel_centers(camera)
+# cropped camera, whose first edge is not 0 (MicroscopePSFs exports the same name)
+pixel_centers_x, pixel_centers_y = SMLMData.get_pixel_centers(camera)
 x_microns = pixel_centers_x[x_centers]
 y_microns = pixel_centers_y[y_centers]
 
