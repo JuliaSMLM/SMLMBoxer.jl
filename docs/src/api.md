@@ -16,8 +16,9 @@ strictly positive, including maps. Errors name the field and affected pixel coun
 A noise-free readout should use `IdealCamera` with the image in photons.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
-photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
-in photons². Offset, gain and QE may each be scalar or maps; offset must be finite
+photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2 + b / qe`
+in photons², read noise plus the shot noise of the background `b`, which is the frame's
+median. Offset, gain and QE may each be scalar or maps; offset must be finite
 when this conversion is used. The threshold uses effective gain 1 and the
 variance-weighted reference response to `min_photons` photons (uniform variance).
 Conversion runs on an owned batch copy on its device. ROI pixels are still cut

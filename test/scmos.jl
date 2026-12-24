@@ -215,3 +215,42 @@ end
     @test info isa BoxesInfo
     @test info.elapsed_s > 0
 end
+
+@testset "PSF-aware weights include the background's shot noise" begin
+    Random.seed!(20261224)
+    n = 96
+    readnoise = 1.5 .* exp.(0.35 .* randn(n, n))
+    camera = SCMOSCamera(n, n, 0.1, readnoise; offset=100.0, gain=0.5, qe=0.8)
+    level = [0.5, 10.0, 50.0]
+    noisy = cat((scmos_noise(fill(b, n, n), camera) for b in level)...; dims=3)
+    photons = SMLMBoxer.reshape_for_flux(Float32.((noisy .- 100) .* 0.5 ./ 0.8))
+
+    # Each frame's median, in photons, over QE; the same whatever frames are in the batch.
+    background = SMLMBoxer.background_variance(photons, camera, 1.0)
+    for (value, b) in zip(background, level)
+        @test value ≈ b / 0.8 atol = 0.3 + 0.1 * b / 0.8
+    end
+    @test SMLMBoxer.background_variance(photons[:, :, :, 2:2], camera, 1.0) == background[2:2]
+    @test SMLMBoxer.background_variance(photons .- 100f0, camera, 1.0) == zeros(3)
+    # No background and next to no read noise: the weights are equal, not NaN.
+    @test SMLMBoxer.background_variance(photons .- 100f0, camera, Inf) == zeros(3)
+
+    # The filter is the difference of two Gaussians weighted by 1 / (read noise + background).
+    args = SMLMBoxer.GetBoxesArgs(; imagestack=Float32.(noisy), camera, psf_sigma=0.13, backend=:cpu)
+    filtered = SMLMBoxer.dog_filter(SMLMBoxer.reshape_for_flux(Float32.(noisy)), args; use_gpu=false)
+    for f in 1:3
+        weight = 1 ./ ((readnoise ./ 0.8) .^ 2 .+ background[f])
+        gaussian(sigma, half) = begin
+            r = 48-half:48+half
+            w = [exp(-((i - 48)^2 + (j - 48)^2) / (2sigma^2)) for i in r, j in r] .* weight[r, r]
+            sum(w .* photons[r, r, 1, f]) / sum(w)
+        end
+        @test filtered[48, 48, 1, f] ≈ gaussian(1.3, 4) - gaussian(2.6, 8) atol = 1e-3
+    end
+
+    # Fewer boxes of noise than with the read noise alone, at one photon threshold.
+    boxes(cam, stack) = length(first(getboxes(stack, cam; psf_sigma=0.13, min_photons=120, backend=:cpu)))
+    flat = cat((scmos_noise(fill(20.0, n, n), camera) for _ in 1:20)...; dims=3)
+    equal = SCMOSCamera(n, n, 0.1, 1e-3; offset=100.0, gain=0.5, qe=0.8)
+    @test boxes(camera, flat) < 1.3 * boxes(equal, flat) + 10
+end

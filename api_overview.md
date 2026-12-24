@@ -30,7 +30,8 @@ Specify physical PSF parameters (in microns), automatically converted to optimal
 ### Variance-Weighted Filtering (sCMOS)
 When `SCMOSCamera` is provided, implements SMITE-style inverse variance weighting:
 - Each pixel weighted by `gaussian_kernel / variance`, with
-  `variance = (readnoise / qe)^2` in photons² for PSF-aware detection,
+  `variance = (readnoise / qe)^2 + b / qe` in photons² for PSF-aware detection (`b` is the
+  frame's background, its median),
   or `(readnoise / gain)^2` in ADU² for direct parameters (gain in e⁻/ADU)
 - Low-noise pixels: high weight (strong detection influence)
 - High-noise pixels: low weight (reduced false positives)
@@ -101,8 +102,9 @@ strictly positive, including maps. Errors name the field and affected pixel coun
 A noise-free readout should use `IdealCamera` with the image in photons.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
-photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
-in photons². Offset, gain and QE may each be scalar or maps; offset must be finite
+photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2 + b / qe`
+in photons², read noise plus the shot noise of the background `b`, which is the frame's
+median. Offset, gain and QE may each be scalar or maps; offset must be finite
 when this conversion is used. The threshold uses effective gain 1 and the
 variance-weighted reference response to `min_photons` photons (uniform variance).
 Conversion runs on an owned batch copy on its device. ROI pixels are still cut
@@ -455,7 +457,7 @@ For sCMOS cameras with readnoise map:
 ```julia
 # PSF-aware sCMOS (each calibration may be scalar or a map):
 input = (adu .- offset) .* gain ./ qe
-variance = (readnoise ./ qe).^2  # photons²
+variance = (readnoise ./ qe).^2 .+ max(median(input), 0) / mean(qe)  # photons², per frame
 # Direct parameters instead keep input = adu and variance = (readnoise ./ gain).^2
 # At each pixel (i,j):
 weightsum = sum(gaussian_weight / variance[ii,jj] * input[ii,jj])
@@ -463,7 +465,7 @@ varsum = sum(gaussian_weight / variance[ii,jj])
 output[i,j] = weightsum / varsum
 ```
 
-The weights use the read noise only, not the shot noise of background and signal.
+The median is taken over an even grid of 16 to 31 pixels per axis.
 
 ## Performance Notes
 

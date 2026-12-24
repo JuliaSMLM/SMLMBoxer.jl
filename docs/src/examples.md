@@ -82,8 +82,9 @@ println("First detection at ($(first_roi.corner[1]), $(first_roi.corner[2]))")
 This example demonstrates variance-weighted detection for sCMOS cameras with spatially-varying noise.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in photons per
-pixel, `(adu - offset) * gain / qe`, weighting each pixel by `1 / (readnoise / qe)^2`; boxes are
-still cut from the ADU image. The direct interface (`sigma_small`, `sigma_large`, `minval`)
+pixel, `(adu - offset) * gain / qe`, weighting each pixel by the inverse of its
+variance, `(readnoise / qe)^2 + b / qe` with `b` the frame's background (its median); boxes are still
+cut from the ADU image. The direct interface (`sigma_small`, `sigma_large`, `minval`)
 filters the image as given, weighted by `1 / (readnoise / gain)^2` in ADU².
 
 The image dimensions must match the camera's pixel edges.

@@ -1,4 +1,4 @@
-using Test, SMLMBoxer, SMLMData, SMLMSim, CUDA
+using Test, SMLMBoxer, SMLMData, SMLMSim, CUDA, Random
 using MicroscopePSFs: GaussianPSF
 
 @testset "PSF-aware sCMOS photon detection agrees across CPU/GPU and batches" begin
@@ -56,5 +56,29 @@ using MicroscopePSFs: GaussianPSF
             CUDA.unsafe_free!(input)
             SMLMBoxer.release_gpu_memory()
         end
+    end
+end
+
+@testset "Background in the sCMOS weights agrees across CPU/GPU and batches" begin
+    Random.seed!(20261225)
+    nrows, ncols = 70, 90
+    camera = SCMOSCamera(ncols, nrows, 0.1, 1.5 .* exp.(0.35 .* randn(nrows, ncols));
+        offset=100., gain=0.5, qe=0.8)
+    image = Float32.(cat((scmos_noise(fill(b, nrows, ncols), camera)
+        for b in (0., 1., 10., 50., 200.))...; dims=3))
+    kw = (psf_sigma=0.13, min_photons=60.)
+    cpu, _ = getboxes(image, camera; backend=:cpu, kw...)
+    gpu, info = getboxes(image, camera; backend=:gpu, kw...)
+    @test info.backend == :gpu
+    @test length(cpu) > 20
+    for field in (:x_corners, :y_corners, :frame_indices, :data)
+        @test getfield(gpu, field) == getfield(cpu, field)
+    end
+    # A frame's boxes do not depend on the other frames of the call.
+    for f in axes(image, 3)
+        alone, _ = getboxes(image[:, :, f], camera; backend=:gpu, kw...)
+        inside = cpu.frame_indices .== f
+        @test alone.x_corners == cpu.x_corners[inside]
+        @test alone.y_corners == cpu.y_corners[inside]
     end
 end

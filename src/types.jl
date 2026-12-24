@@ -10,13 +10,14 @@ the count and first (row, col, frame), including under :auto. Integer inputs ski
 For SCMOSCamera, every readnoise, gain and qe value must be finite and > 0; errors
 name the field and affected pixel count. For a noise-free readout, use IdealCamera
 with the image in photons. In a readnoise map, a large value (1e4 to 1e6 e⁻) makes the filter
-nearly ignore a bad pixel or a small cluster; a very small one gives it nearly all the weight and hides
-the spots around it. A bad region as wide as the filter (about 7 times the PSF sigma) can still
+nearly ignore a bad pixel or a small cluster; a very small one gives it too much
+weight. A bad region as wide as the filter (about 7 times the PSF sigma) can still
 give boxes: drop those after the call.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
-photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
-in photons². Offset, gain and QE may each be scalar or maps; offset must be finite
+photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2 + b / qe`
+in photons², read noise plus the shot noise of the background `b`, which is the frame's
+median. Offset, gain and QE may each be scalar or maps; offset must be finite
 when this conversion is used. The threshold uses effective gain 1 and the
 variance-weighted reference response to `min_photons` photons (uniform variance).
 Conversion runs on an owned batch copy on its device. ROI pixels are still cut
@@ -517,23 +518,24 @@ function get_variance_map(camera::SCMOSCamera{T}, imagesize::Tuple{Int,Int}; pho
 end
 
 """
-    get_weighting_variance(camera::SCMOSCamera, imagesize; photons=false)
+    get_weighting_variance(camera::SCMOSCamera, imagesize; photons=false) -> (map, scale)
 
 The variance map the sCMOS filter divides by: `get_variance_map`, unless a value is so far from 1
 that a weight `1 / variance` leaves Float32's range, where the filter gave NaN and no boxes (a
 readnoise of 1e-18 e⁻, or a region of the map at 1e20). Such values are limited to 1e-30 and
 1e30, which leaves the weights of pixels with an ordinary read noise as they are. If every value is
-out of range, the map is rescaled to a median of 1: only the ratios of the weights matter.
+out of range, the map is rescaled to a median of 1: only the ratios of the weights matter. `scale` is
+the factor applied, for a variance added to the map.
 """
 function get_weighting_variance(camera::SCMOSCamera, imagesize::Tuple{Int,Int}; photons::Bool=false)
     variance = get_variance_map(camera, imagesize; photons)
     usable(v) = 1f-30 <= v < Inf32
-    all(usable, variance) && return variance
-    any(usable, variance) && return clamp.(variance, 1f-30, 1f30)
+    all(usable, variance) && return variance, 1.0
+    any(usable, variance) && return clamp.(variance, 1f-30, 1f30), 1.0
     noise = Float64.(camera.readnoise) ./ Float64.(photons ? camera.qe : camera.gain)
-    noise isa Real && return ones(Float32, imagesize)
+    noise isa Real && (noise = fill(noise, imagesize))
     median = partialsort(vec(noise), cld(length(noise), 2))
-    return Float32.(clamp.((noise ./ median).^2, 1e-24, 1e24))
+    return Float32.(clamp.((noise ./ median).^2, 1e-24, 1e24)), 1 / median^2
 end
 
 """

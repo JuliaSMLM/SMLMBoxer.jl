@@ -197,7 +197,8 @@ end
     dog_filter_variance_weighted(imagestack, sigma_small, sigma_large, args; use_gpu=args.use_gpu)
 
 Apply variance-weighted DoG filtering. PSF-aware sCMOS input is converted per pixel
-from ADU to photons on an owned copy, with variance (readnoise / qe)^2 in photons².
+from ADU to photons on an owned copy, with variance (readnoise / qe)^2 + b / qe in photons², `b` the
+frame's background (`background_variance`).
 Direct parameters retain the original ADU image and variance (readnoise / gain)^2.
 The same inverse-variance convolution runs on CPU and GPU.
 
@@ -222,8 +223,9 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
 
     # Photon detection uses (readnoise / qe)^2; direct parameters retain ADU².
     # Convert to match imagestack element type to avoid type mismatch
-    variance_map = convert(Matrix{eltype(imagestack)}, get_weighting_variance(
-        args.camera, (nrows, ncols); photons=args.detect_in_photons))
+    variance_map, scale = get_weighting_variance(
+        args.camera, (nrows, ncols); photons=args.detect_in_photons)
+    variance_map = convert(Matrix{eltype(imagestack)}, variance_map)
 
     input_gpu = variance_gpu = filtered_small = filtered_large = nothing
     completed = false
@@ -244,6 +246,9 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
 
         if args.detect_in_photons
             convert_detection_to_photons!(input, args.camera; use_gpu)
+            background = background_variance(input, args.camera, scale)
+        else
+            background = zeros(eltype(input), nframes)
         end
 
         if use_gpu && CUDA.functional()
@@ -252,9 +257,9 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
         end
 
         filtered_small = convolve_variance_weighted(input, variance_map,
-                                                    Float32(sigma_small), use_gpu)
+                                                    Float32(sigma_small), use_gpu; background)
         filtered_large = convolve_variance_weighted(input, variance_map,
-                                                    Float32(sigma_large), use_gpu)
+                                                    Float32(sigma_large), use_gpu; background)
 
         # Difference in place; ownership of the small result passes to the caller.
         filtered_small .-= filtered_large
@@ -263,6 +268,29 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
     finally
         free_gpu_arrays(input_gpu, variance_gpu, filtered_large,
             completed ? nothing : filtered_small; failed=!completed)
+    end
+end
+
+"""
+    background_variance(photons, camera, scale) -> Vector
+
+Each frame's background shot noise in photons², `b / qe`, times the `scale` of its variance map. The
+background `b` is the frame's median, at least 0, over an even grid of 16 to 31 pixels per axis: the
+same pixels on every device and for every batch size. A QE map enters by its mean.
+"""
+function background_variance(photons::AbstractArray{T,4}, camera::SCMOSCamera, scale) where T
+    grid(n) = (step = max(1, n ÷ 16); (1 + (step - 1) ÷ 2):step:n)
+    picked = photons[grid(size(photons, 1)), grid(size(photons, 2)), 1, :]
+    sample = try
+        Array(picked)
+    finally
+        free_gpu_arrays(picked)
+    end
+    qe = sum(camera.qe) / length(camera.qe)
+    return map(eachslice(sample; dims=3)) do frame
+        b = partialsort!(vec(frame), cld(length(frame), 2))
+        # The limit keeps the weights in Float32's range when the read noise is next to nothing.
+        b > 0 ? T(min(b / qe * scale, 1e24)) : zero(T)
     end
 end
 
@@ -301,7 +329,7 @@ function convert_detection_to_photons!(input, camera::SCMOSCamera; use_gpu::Bool
 end
 
 """
-    variance_weighted_gaussian_kernel!(output, input, variance, sigma, winsize)
+    variance_weighted_gaussian_kernel!(output, input, variance, background, sigma, winsize)
 
 KernelAbstractions kernel for variance-weighted Gaussian convolution.
 Implements SMITE-style inverse variance weighting.
@@ -313,6 +341,7 @@ for seamless CPU/GPU execution and consistent API across JuliaSMLM packages.
 - `output`: Output array (nrows, ncols)
 - `input`: Input array (nrows, ncols)
 - `variance`: Variance map (nrows, ncols)
+- `background`: Variance added to every pixel (shot noise of the frame's background)
 - `sigma`: Gaussian sigma
 - `winsize`: Window size (pixels)
 
@@ -320,7 +349,7 @@ for seamless CPU/GPU execution and consistent API across JuliaSMLM packages.
 Same kernel code runs on CPU (via CPU() backend) or GPU (via CUDABackend()).
 Backend is selected automatically based on use_gpu parameter.
 """
-@kernel function variance_weighted_gaussian_kernel!(output, input, variance, sigma, winsize)
+@kernel function variance_weighted_gaussian_kernel!(output, input, variance, background, sigma, winsize)
     i, j = @index(Global, NTuple)
     nrows, ncols = @ndrange()
 
@@ -341,7 +370,7 @@ Backend is selected automatically based on use_gpu parameter.
             gauss_weight = exp(-dist_sq / (2 * sigma^2))
 
             # Inverse variance weight
-            inv_var_weight = gauss_weight / variance[ii, jj]
+            inv_var_weight = gauss_weight / (variance[ii, jj] + background)
 
             # Accumulate
             varsum += inv_var_weight
@@ -354,7 +383,7 @@ Backend is selected automatically based on use_gpu parameter.
 end
 
 """
-    variance_weighted_gaussian_kernel_batched!(output, input, variance, sigma, winsize, nrows, ncols)
+    variance_weighted_gaussian_kernel_batched!(output, input, variance, background, sigma, winsize, nrows, ncols)
 
 Batched KernelAbstractions kernel for variance-weighted Gaussian convolution.
 Processes all frames in a single kernel launch via 3D ndrange=(nrows, ncols, nframes),
@@ -364,12 +393,13 @@ eliminating per-frame launch overhead.
 - `output`: Output array (nrows, ncols, 1, nframes)
 - `input`: Input array (nrows, ncols, 1, nframes)
 - `variance`: Variance map (nrows, ncols)
+- `background`: Variance added to every pixel of a frame, one value per frame
 - `sigma`: Gaussian sigma
 - `winsize`: Window size (pixels)
 - `nrows`: Number of rows (passed explicitly for bounds checking)
 - `ncols`: Number of columns
 """
-@kernel function variance_weighted_gaussian_kernel_batched!(output, input, variance, sigma, winsize, nrows, ncols)
+@kernel function variance_weighted_gaussian_kernel_batched!(output, input, variance, background, sigma, winsize, nrows, ncols)
     i, j, f = @index(Global, NTuple)
 
     # Window bounds
@@ -389,7 +419,7 @@ eliminating per-frame launch overhead.
             gauss_weight = exp(-dist_sq / (2 * sigma^2))
 
             # Inverse variance weight
-            inv_var_weight = gauss_weight / variance[ii, jj]
+            inv_var_weight = gauss_weight / (variance[ii, jj] + background[f])
 
             # Accumulate
             varsum += inv_var_weight
@@ -402,7 +432,7 @@ eliminating per-frame launch overhead.
 end
 
 """
-    convolve_variance_weighted(imagestack, variance_map, sigma, use_gpu)
+    convolve_variance_weighted(imagestack, variance_map, sigma, use_gpu; background)
 
 Apply variance-weighted Gaussian convolution using KernelAbstractions.
 Device-agnostic: works on CPU and GPU with same code.
@@ -415,6 +445,7 @@ letting interface.jl handle memory batching for both paths uniformly.
 - `variance_map`: Variance at each pixel (rows, cols)
 - `sigma`: Gaussian sigma
 - `use_gpu`: Use GPU if available
+- `background`: Variance added to every pixel, one host value per frame (default 0)
 
 # Returns
 - Variance-weighted filtered image (CuArray if use_gpu, Array otherwise)
@@ -422,7 +453,8 @@ letting interface.jl handle memory batching for both paths uniformly.
 function convolve_variance_weighted(imagestack::AbstractArray{T},
                                     variance_map::AbstractMatrix{T},
                                     sigma::Float32,
-                                    use_gpu::Bool) where T<:Real
+                                    use_gpu::Bool;
+                                    background::Vector{T}=zeros(T, size(imagestack, 4))) where T<:Real
     nrows, ncols, _, nframes = size(imagestack)
 
     # Gaussian kernel window size
@@ -431,11 +463,12 @@ function convolve_variance_weighted(imagestack::AbstractArray{T},
     if use_gpu && CUDA.functional()
         backend = CUDABackend()
 
-        input_gpu = variance_gpu = filtered_gpu = nothing
+        input_gpu = variance_gpu = background_gpu = filtered_gpu = nothing
         completed = false
         try
             input = imagestack
             variance = variance_map
+            background_gpu = CuArray(background)
             if !(input isa CuArray)
                 input_gpu = CuArray(input)
                 input = input_gpu
@@ -446,13 +479,13 @@ function convolve_variance_weighted(imagestack::AbstractArray{T},
             end
             filtered_gpu = CUDA.zeros(T, nrows, ncols, 1, nframes)
             kernel! = variance_weighted_gaussian_kernel_batched!(backend)
-            kernel!(filtered_gpu, input, variance, sigma, winsize, nrows, ncols;
+            kernel!(filtered_gpu, input, variance, background_gpu, sigma, winsize, nrows, ncols;
                     ndrange=(nrows, ncols, nframes))
             KernelAbstractions.synchronize(backend)
             completed = true
             return filtered_gpu
         finally
-            free_gpu_arrays(input_gpu, variance_gpu, completed ? nothing : filtered_gpu;
+            free_gpu_arrays(input_gpu, variance_gpu, background_gpu, completed ? nothing : filtered_gpu;
                 failed=!completed)
         end
     else
@@ -463,7 +496,7 @@ function convolve_variance_weighted(imagestack::AbstractArray{T},
         for frame in 1:nframes
             input_frame = @view imagestack[:, :, 1, frame]
             output_frame = @view filtered[:, :, 1, frame]
-            kernel!(output_frame, input_frame, variance_map, sigma, winsize, ndrange=(nrows, ncols))
+            kernel!(output_frame, input_frame, variance_map, background[frame], sigma, winsize, ndrange=(nrows, ncols))
         end
 
         KernelAbstractions.synchronize(backend)

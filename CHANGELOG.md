@@ -8,6 +8,18 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 
 ## [Unreleased]
 
+### Changed
+- PSF-aware detection with an `SCMOSCamera` weights each pixel by the inverse of its read-noise
+  variance plus the shot noise of the frame's background, not of its read noise alone. **Boxes
+  change** for a camera with a read-noise or QE map. On simulated images with a read-noise map of
+  0.35 lognormal spread around 1.5 e⁻, dim spots found at one false box per frame rise from 80% to
+  82% at a background of 0.5 photons per pixel (spots of 56 photons), from 43% to 78% at 10 (101
+  photons), and from 28% to 68% at 50 (196 photons). The photons a single spot needs vary less with
+  its pixel's read noise. Uniform calibration gives the same boxes. The direct interface is
+  unchanged. Speed is unchanged from 128 x 128 pixels up; tens of thousands of smaller frames in one
+  GPU call take up to a few times longer. The dark part of a frame whose median is much brighter can
+  lose spots near noisy pixels: detect on such parts separately.
+
 ### Fixed
 - A `psf_sigma` below 0.09 or above 100 pixels at the camera's pixel size raises `ArgumentError`: most
   likely the two are in different units. Micrometers with a camera in nanometers gave no boxes and
@@ -48,20 +60,19 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   1000 and detect at 300. The documentation's direct-interface example used a threshold above
   its own spots and found nothing.
 - With an `SCMOSCamera`, PSF-aware detection (`psf_sigma` with `min_photons`) now works in
-  photons per pixel: each pixel becomes `(adu - offset) * gain / qe`, weighted by the
-  variance `(readnoise / qe)^2`, and the threshold needs no gain conversion. 0.4.0 converted
+  photons per pixel: each pixel becomes `(adu - offset) * gain / qe`, and the threshold needs no gain conversion. 0.4.0 converted
   `min_photons` with the camera's mean QE / gain, so with a gain map the threshold in photons
   varied by pixel: at a pixel whose gain is 10% above the map's mean, `min_photons = 500`
   meant 550 photons. Boxes are still cut from the ADU image. The direct interface
   (`sigma_small`, `sigma_large`, `minval`) still filters the image as given. On this path the
   offset must be finite.
-  **Boxes change** on PSF-aware sCMOS calls with any offset, gain or QE map (not a readnoise
-  map): the per-pixel offset no longer enters the filter as signal, and `min_photons` now
+  **Boxes change** on PSF-aware sCMOS calls with any offset, gain or QE map (for a readnoise map, see
+  Changed): the per-pixel offset no longer enters the filter as signal, and `min_photons` now
   means the same photon count on every pixel of an offset or gain map. On simulated frames
   (SMLMSim camera noise, PSF sigma 1.35 pixels, `min_photons` 200 and 500), about 2% of boxes are replaced with an offset
   map of 3 ADU standard deviation, about 3% with a QE map of 3% spread, and about 5% with a
-  gain map of 5% spread; the count stays within 0.2%. Scalar calibration and readnoise maps
-  give the same boxes as 0.4.0.
+  gain map of 5% spread; the count stays within 0.2%. Scalar calibration gives the same boxes as
+  0.4.0.
 - An sCMOS readnoise, gain or QE that is zero, negative or not finite (scalar, or any pixel of
   a map) raises `ArgumentError` naming the field and the number of pixels. A zero readnoise
   previously made the filter return NaN: no boxes for a scalar 0, and none within the large

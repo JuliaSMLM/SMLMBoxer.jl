@@ -118,8 +118,9 @@ SMITE algorithm. Every readnoise, gain and qe value must be finite and > 0, incl
 maps; otherwise `ArgumentError` names the field and affected pixel count. A noise-free
 readout should use an IdealCamera with the image in photons.
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
-photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
-in photons². Offset, gain and QE may each be scalar or maps; offset must be finite
+photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2 + b / qe`
+in photons², read noise plus the shot noise of the background `b`, which is the frame's
+median. Offset, gain and QE may each be scalar or maps; offset must be finite
 when this conversion is used. The threshold uses effective gain 1 and the
 variance-weighted reference response to `min_photons` photons (uniform variance).
 Conversion runs on an owned batch copy on its device. ROI pixels are still cut
@@ -131,13 +132,14 @@ Each pixel's contribution to the convolution is weighted by:
 
     weight = gaussian_kernel / variance
 
-For PSF-aware detection, variance = (readnoise / qe)² in photons².
-For direct parameters, variance = (readnoise / gain)² in ADU²
-(gain in e⁻/ADU), including maps. This implements inverse variance weighting:
+with the variance above (gain in e⁻/ADU), including maps:
 - Low-noise pixels receive high weight (strong influence on detection)
 - High-noise pixels receive low weight (reduced influence, avoiding false positives)
 
-The weights use the read noise only, not the shot noise of background and signal.
+Where the background's shot noise exceeds the read noise, the weights are nearly equal. There is one
+background per frame: for a frame of very different parts, such as two color channels side by side,
+crop the image and the camera and call `getboxes` on each part. A wrong camera offset enters `b`. The
+direct interface uses the read noise only.
 
 **GPU Acceleration:** Variance-weighted filtering uses KernelAbstractions.jl for device-agnostic
 computation. The same kernel code runs on both CPU and GPU, automatically selected based on `backend`.

@@ -86,9 +86,10 @@ GPU scheduling uses NVML polling to avoid OOM during device discovery in multi-p
 | Standard DoG | `IdealCamera` | NNlib on CPU, KernelAbstractions kernel on GPU | Uniform noise, simulated data |
 | Variance-weighted DoG | `SCMOSCamera` | Inverse-variance weighting via KernelAbstractions | Spatially-varying readnoise |
 
-Variance weighting is automatic when an `SCMOSCamera` is provided — low-noise pixels get high weight, high-noise pixels get reduced influence. The weights use the read noise only, not the shot noise.
-PSF-aware detection converts ADU to photons per pixel and uses `(readnoise / qe)^2`
-in photons². Direct detection retains `(readnoise / gain)^2` in ADU².
+Variance weighting is automatic when an `SCMOSCamera` is provided — low-noise pixels get high weight, high-noise pixels get reduced influence. 
+PSF-aware detection converts ADU to photons per pixel and uses `(readnoise / qe)^2 + b / qe`
+in photons², read noise plus the shot noise of the background `b`, the frame's median. For a frame of
+very different parts, such as two color channels side by side, crop and detect on each part. Direct detection retains `(readnoise / gain)^2` in ADU².
 SMLMData's gain is in e⁻/ADU; calibration can be scalar or mapped.
 
 ## Parameter Interfaces
@@ -102,7 +103,7 @@ field or pixels at fault:
 - An `SCMOSCamera` needs finite, positive `readnoise`, `gain` and `qe`, scalar or per pixel.
   For a noise-free readout, use an `IdealCamera` with the image in photons. In a read-noise map, a
   large value (1e4 to 1e6 e⁻) makes the filter nearly ignore a bad pixel or a small cluster; a very small
-  one gives it nearly all the weight and hides the spots around it. A bad region as wide as the
+  one gives it too much weight. A bad region as wide as the
   filter (about 7 times the PSF sigma) can still give boxes: drop those after the call.
 - `psf_sigma` must be in the unit of the camera's pixel edges. A PSF below 0.09 or above 100 pixels
   raises, and one below 0.3 pixel warns.
@@ -117,8 +118,8 @@ With an `SCMOSCamera`, the PSF-aware path detects in photons per pixel,
 of an offset or gain map (0.4.0 filtered the raw counts and converted the threshold with the
 mean gain and QE, so such cameras now get somewhat different boxes; see the CHANGELOG). A read-noise
 or QE map also changes the weights, and with them the threshold of a single spot: a spot centered
-on a pixel with twice the read noise of its neighbors needs 1.08 times `min_photons` at a PSF sigma
-of 1.3 pixels, and 1.15 times at 1 pixel. Boxes are still cut from the ADU image. The direct
+on a pixel with twice the read noise of its neighbors needs up to 1.08 times `min_photons` at a PSF sigma
+of 1.3 pixels, and up to 1.15 times at 1 pixel; the more background, the less. Boxes are still cut from the ADU image. The direct
 interface filters the image as given, and `minval` stays in its units.
 
 **PSF-aware (recommended)** — physical units, automatic filter configuration:

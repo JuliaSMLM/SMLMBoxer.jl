@@ -13,8 +13,8 @@ using Test, SMLMBoxer, CUDA
         return memory
     end
 
-    function check_release(camera)
-        kw = (minval=1.0, gpu_timeout=120.0, backend=:gpu)
+    function check_release(camera; detection=(minval=1.0,))
+        kw = (; detection..., gpu_timeout=120.0, backend=:gpu)
         warm = zeros(Float32, 256, 256, 2)
         warm[128, 128, :] .= 2000f0
         getboxes(warm, camera; kw...)
@@ -37,7 +37,7 @@ using Test, SMLMBoxer, CUDA
         for backend in (:gpu, :auto)
             before_invalid = process_memory(dev)
             logs, err = Test.collect_test_logs() do
-                try getboxes(invalid,camera;minval=1.,backend,auto_timeout=120.,gpu_timeout=120.)
+                try getboxes(invalid,camera;detection...,backend,auto_timeout=120.,gpu_timeout=120.)
                 catch e e end
             end
             @test err isa ArgumentError
@@ -46,16 +46,17 @@ using Test, SMLMBoxer, CUDA
         end
     end
 
-    camera = only(ARGS) == "scmos" ?
-        SMLMBoxer.SCMOSCamera(256, 256, 0.1f0, 3f0) : nothing
-    check_release(camera)
+    camera = only(ARGS) == "ideal" ? nothing : SMLMBoxer.SCMOSCamera(256, 256, 0.1f0, 3f0)
+    # The PSF-aware sCMOS path also reads the background of each frame from the GPU.
+    only(ARGS) == "scmos, PSF-aware" ? check_release(camera; detection=(psf_sigma=0.13,)) :
+        check_release(camera)
     """
     depot_path = join(DEPOT_PATH, Sys.iswindows() ? ';' : ':')
     # Pin both baseline and measured calls to the same device, even on a shared host.
     # CUDA_VISIBLE_DEVICES requires the GPU- prefix for a UUID.
     device_uuid = "GPU-" * string(CUDA.uuid(first(CUDA.devices())))
     # Separate processes keep retained memory from one path out of the next baseline.
-    for camera in ("ideal", "scmos")
+    for camera in ("ideal", "scmos", "scmos, PSF-aware")
         @testset "$camera" begin
             cmd = `$(Base.julia_cmd()) --startup-file=no
                    --project=$(Base.active_project()) -e $script $camera`

@@ -54,16 +54,16 @@ boxes(roi) = sort(collect(zip(Int.(roi.y_corners), Int.(roi.x_corners), Int.(roi
     end
 
     @testset "the size of a uniform read noise does not change the boxes" begin
-        for readnoise in (1e-30, 1e-18, 1e-6, 1.5, 1e18, 1e30), mapped in (false, true),
+        for readnoise in (floatmin(), 1e-30, 1e-18, 1e-6, 1.5, 1e18, 1e30), mapped in (false, true),
                 kw in ((psf_sigma=0.13, min_photons=500), (sigma_small=1.3, sigma_large=2.6, minval=60))
             camera = scmos(0.1, mapped ? fill(readnoise, n, n) : readnoise)
             @test find(adu, camera; kw...) == expected
         end
         # Ratios are kept when a map is rescaled, whatever its size.
         map1 = 1 .+ 4 .* rand(n, n)
-        reference = SMLMBoxer.get_weighting_variance(scmos(0.1, map1), (n, n); photons=true)
+        reference, _ = SMLMBoxer.get_weighting_variance(scmos(0.1, map1), (n, n); photons=true)
         @test reference == SMLMBoxer.get_variance_map(scmos(0.1, map1), (n, n); photons=true)
-        small = SMLMBoxer.get_weighting_variance(scmos(0.1, 1e-20 .* map1), (n, n); photons=true)
+        small, _ = SMLMBoxer.get_weighting_variance(scmos(0.1, 1e-20 .* map1), (n, n); photons=true)
         @test small ./ small[1] ≈ reference ./ reference[1] rtol=1e-5
         @test find(adu, scmos(0.1, 1e-20 .* map1); psf_sigma=0.13, min_photons=500) ==
             find(adu, scmos(0.1, map1); psf_sigma=0.13, min_photons=500)
@@ -73,20 +73,20 @@ boxes(roi) = sort(collect(zip(Int.(roi.y_corners), Int.(roi.x_corners), Int.(roi
         @test find(adu, scmos(0.1, high); psf_sigma=0.13, min_photons=500) == expected
         # Any map whose variances are finite and at least 1e-30 is used as it is.
         tiny = fill(1e-14, n, n); tiny[17, 17] = 1e-13; tiny[1, 1] = 1.0
-        @test SMLMBoxer.get_weighting_variance(scmos(0.1, tiny), (n, n)) ==
+        @test first(SMLMBoxer.get_weighting_variance(scmos(0.1, tiny), (n, n))) ==
             SMLMBoxer.get_variance_map(scmos(0.1, tiny), (n, n))
         # Out-of-range values, even on more than half the map, leave the other pixels' weights.
         for extreme in (1e20, 1e-20)
             mostly = 1.5 .* exp.(0.35 .* randn(n, n))
             ordinary = SMLMBoxer.get_variance_map(scmos(0.1, mostly), (n, n))
             mostly[:, 1:30] .= extreme
-            weighting = SMLMBoxer.get_weighting_variance(scmos(0.1, mostly), (n, n))
+            weighting, _ = SMLMBoxer.get_weighting_variance(scmos(0.1, mostly), (n, n))
             @test weighting[:, 31:end] == ordinary[:, 31:end]
             @test all(isfinite, weighting) && all(isfinite, 1 ./ weighting)
         end
         # One pixel far below the rest: the weights stay finite.
         map1[5, 5] = 1e-25
-        @test all(isfinite, 1 ./ SMLMBoxer.get_weighting_variance(scmos(0.1, map1), (n, n)))
+        @test all(isfinite, 1 ./ first(SMLMBoxer.get_weighting_variance(scmos(0.1, map1), (n, n))))
     end
 
     @testset "a GPU batch stays below 2^31 pixels" begin
