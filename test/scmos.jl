@@ -23,7 +23,7 @@ end
     n = 64
     gain = 0.45 .* (1 .+ 0.05 .* randn(n, n))
     offset = 100 .+ 3 .* randn(n, n)
-    qe = 0.9 .* (1 .+ 0.03 .* randn(n, n))
+    qe = min.(0.9 .* (1 .+ 0.03 .* randn(n, n)), 1.0)
     camera = SCMOSCamera(n, n, 0.1, 1.6; gain, offset, qe)
     threshold = 600.0
     sites = vec([(row, col) for row in 8:16:56, col in 8:16:56])
