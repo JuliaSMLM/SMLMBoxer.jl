@@ -33,8 +33,8 @@ stores **500.0**. Both must be finite and > 0. PSF-aware detection requires a ca
 whose pixels are all square and uniformly sized (relative tolerance 1e-4).
 Other cameras can use `sigma_small`/`sigma_large` in pixels with the direct interface.
 
-Direct sigmas must be finite with `0 < sigma_small < sigma_large`, `sigma_large` at least
-about 0.17, and `minval` must be finite. `boxsize >= 1`, `overlap` must be finite and >= 0,
+Direct sigmas must be finite with `0 < sigma_small < sigma_large`, and `minval`
+must be finite. `boxsize >= 1`, `overlap` must be finite and >= 0,
 `backend` must be `:cpu`, `:gpu` or `:auto`, and both `auto_timeout` and `gpu_timeout`
 must be >= 0 (Inf allowed). `on_wait` is a function or `nothing`.
 Invalid parameters raise `ArgumentError` naming the field and value.

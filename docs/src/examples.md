@@ -132,7 +132,8 @@ function count_by_noise_region(batch, n_pixels, split_col)
     low_noise = 0
     high_noise = 0
     for i in 1:length(batch)
-        if batch.x_corners[i] < split_col
+        center = batch.x_corners[i] + (batch.roi_size - 1) ÷ 2
+        if center <= split_col
             low_noise += 1
         else
             high_noise += 1
@@ -290,11 +291,11 @@ center_offset = (roi_batch.roi_size - 1) ÷ 2
 x_centers = roi_batch.x_corners .+ center_offset
 y_centers = roi_batch.y_corners .+ center_offset
 
-# Convert to physical coordinates (µm): pixel k lies between the camera's edges k and k + 1.
-# This also holds for a cropped camera, whose first edge is not 0
-pixel_centers(edges) = (edges[1:end-1] .+ edges[2:end]) ./ 2
-x_microns = pixel_centers(camera.pixel_edges_x)[x_centers]
-y_microns = pixel_centers(camera.pixel_edges_y)[y_centers]
+# Convert to physical coordinates (µm) with the camera's own pixel centers, which also holds for a
+# cropped camera, whose first edge is not 0
+pixel_centers_x, pixel_centers_y = get_pixel_centers(camera)
+x_microns = pixel_centers_x[x_centers]
+y_microns = pixel_centers_y[y_centers]
 
 println("First detection center: ($(x_microns[1]), $(y_microns[1])) μm")
 ```

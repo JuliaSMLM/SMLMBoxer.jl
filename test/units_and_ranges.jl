@@ -43,10 +43,8 @@ boxes(roi) = sort(collect(zip(Int.(roi.y_corners), Int.(roi.x_corners), Int.(roi
             @test occursin("psf_sigma=$(Float64(psf_sigma))", message)
             @test occursin("same unit", message)
         end
-        # Sigmas in pixels so narrow that the filter is 0 everywhere.
-        @test_throws "in pixels" getboxes(image; sigma_small=0.05, sigma_large=0.1, backend=:cpu)
-        # A filter that sees its neighbors is not refused.
-        @test getboxes(image; sigma_small=0.1, sigma_large=0.2, backend=:cpu) isa Tuple
+        # The direct interface takes any width.
+        @test getboxes(image; sigma_small=0.1, sigma_large=0.17, backend=:cpu) isa Tuple
         @test_logs (:warn, r"0.2 pixels.*same unit") getboxes(image, ideal; psf_sigma=0.02,
             backend=:cpu)
         # A camera counted in pixels with psf_sigma in micrometers finds nothing: it warns.
@@ -73,6 +71,10 @@ boxes(roi) = sort(collect(zip(Int.(roi.y_corners), Int.(roi.x_corners), Int.(roi
         high = fill(1.5, n, n)
         high[1:24, 1:24] .= 1e20
         @test find(adu, scmos(0.1, high); psf_sigma=0.13, min_photons=500) == expected
+        # Any map whose variances are finite and at least 1e-30 is used as it is.
+        tiny = fill(1e-14, n, n); tiny[17, 17] = 1e-13; tiny[1, 1] = 1.0
+        @test SMLMBoxer.get_weighting_variance(scmos(0.1, tiny), (n, n)) ==
+            SMLMBoxer.get_variance_map(scmos(0.1, tiny), (n, n))
         # Out-of-range values, even on more than half the map, leave the other pixels' weights.
         for extreme in (1e20, 1e-20)
             mostly = 1.5 .* exp.(0.35 .* randn(n, n))
@@ -91,7 +93,7 @@ boxes(roi) = sort(collect(zip(Int.(roi.y_corners), Int.(roi.x_corners), Int.(roi
         @test SMLMBoxer.gpu_batch_cap(10_000, 512^2) == 8191
         @test SMLMBoxer.gpu_batch_cap(8191, 512^2) == 8191
         @test SMLMBoxer.gpu_batch_cap(100, 512^2) == 100
-        @test SMLMBoxer.gpu_batch_cap(3, 2^32) == 1
+        @test SMLMBoxer.gpu_batch_cap(3, 2^32) == 1  # one frame is always tried
         # The last block of 1024 threads also stays below 2^31.
         for side in (116, 181, 512, 2048)
             pixels = SMLMBoxer.gpu_batch_cap(typemax(Int), side^2) * side^2

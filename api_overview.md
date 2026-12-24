@@ -118,8 +118,8 @@ stores **500.0**. Both must be finite and > 0. PSF-aware detection requires a ca
 whose pixels are all square and uniformly sized (relative tolerance 1e-4).
 Other cameras can use `sigma_small`/`sigma_large` in pixels with the direct interface.
 
-Direct sigmas must be finite with `0 < sigma_small < sigma_large`, `sigma_large` at least
-about 0.17, and `minval` must be finite. `boxsize >= 1`, `overlap` must be finite and >= 0,
+Direct sigmas must be finite with `0 < sigma_small < sigma_large`, and `minval`
+must be finite. `boxsize >= 1`, `overlap` must be finite and >= 0,
 `backend` must be `:cpu`, `:gpu` or `:auto`, and both `auto_timeout` and `gpu_timeout`
 must be >= 0 (Inf allowed). `on_wait` is a function or `nothing`.
 Invalid parameters raise `ArgumentError` naming the field and value.
@@ -194,7 +194,7 @@ After clamping, keep the brightest filtered detection per corner and frame.
 
 *PSF-Aware Interface (Recommended):*
 - `psf_sigma::Real` - PSF sigma in microns, the unit of the camera's pixel edges (requires camera
-  for pixel size conversion). Outside about 0.09 to 100 pixels the units differ: `ArgumentError`;
+  for pixel size conversion). Outside 0.09 to 100 pixels, most likely a unit mix-up: `ArgumentError`;
   below 0.3 pixel a warning
 - `min_photons::Union{Real,Nothing}` - Photon threshold (default: nothing; 500.0 with psf_sigma). A noise-free,
   pixel-integrated Gaussian centered on a pixel just reaches the threshold at this
@@ -418,7 +418,8 @@ These functions are documented but not part of the public API. Use at your own r
 ### Detection Pipeline
 1. **Filtering**: Apply DoG filter (standard or variance-weighted based on camera type)
 2. **Local Maxima**: Find peaks above threshold using max pooling
-3. **Overlap Removal**: Of two equal maxima in one max-pool window, the earlier detection is kept
+3. **Overlap Removal**: Of two equal maxima less than `cld(k, 2)` pixels apart along both
+   axes, the earlier detection is kept
 4. **Box Extraction**: Clamp corners and retain one box per corner and frame,
    keeping the brightest filtered detection
 5. **ROIBatch Construction**: Package results with camera calibration

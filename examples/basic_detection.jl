@@ -85,13 +85,13 @@ println("  Generating clean image...")
 images, _ = gen_images(smld, psf; bg=10.0)
 img_clean = Float32.(images)
 
-# Generate noisy image (Poisson + readnoise)
-println("  Generating noisy image (Poisson + readnoise)...")
+# Generate noisy image (Poisson noise)
+println("  Generating noisy image (Poisson noise)...")
 images, _ = gen_images(smld, psf; poisson_noise=true, bg=10.0)
 img_noisy = Float32.(images)
 
 println("  Image size: $(size(img_noisy))")
-println("  Signal range: [$(round(minimum(img_noisy), digits=1)), $(round(maximum(img_noisy), digits=1))] ADU")
+println("  Signal range: [$(round(minimum(img_noisy), digits=1)), $(round(maximum(img_noisy), digits=1))] photons")
 println()
 
 # ============================================================================

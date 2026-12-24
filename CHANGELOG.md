@@ -9,13 +9,12 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 ## [Unreleased]
 
 ### Fixed
-- A `psf_sigma` below about 0.09 or above 100 pixels at the camera's pixel size raises
-  `ArgumentError`: the two are in different units. Micrometers with a camera in nanometers gave no
-  boxes and no message, and nanometers with a camera in micrometers built a filter thousands of
-  pixels wide, which took minutes on a 48 x 48 image. Below 0.3 pixel, as with a camera counted in
-  pixels, a warning gives the width. The direct interface raises `ArgumentError` for a
-  `sigma_large` below about 0.17 pixel, whose filter is 0 everywhere. Data described in nanometers
-  throughout gives the same boxes as in micrometers, as before.
+- A `psf_sigma` below 0.09 or above 100 pixels at the camera's pixel size raises `ArgumentError`: most
+  likely the two are in different units. Micrometers with a camera in nanometers gave no boxes and
+  no message, and nanometers with a camera in micrometers built a filter thousands of pixels wide,
+  which took minutes on a 48 x 48 image. Below 0.3 pixel, as with a camera counted in pixels, a
+  warning gives the width. Data described in nanometers throughout gives the same boxes as in
+  micrometers, as before.
 - An sCMOS read noise below about 1e-17 e⁻, such as a very small number standing for "no read
   noise", passed the check for positive values but gave no boxes: the weights left Float32's
   range. It gives the same boxes as any other uniform read noise. A region of a map above about

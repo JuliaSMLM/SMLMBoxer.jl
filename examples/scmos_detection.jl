@@ -4,8 +4,8 @@ sCMOS Variance-Weighted Detection Example
 Demonstrates variance-weighted detection with sCMOS camera:
 1. Create sCMOS camera with spatially-varying noise
 2. Generate realistic sCMOS images with SMLMSim
-3. Compare standard vs variance-weighted detection
-4. Show improved performance in high-noise regions
+3. Detect with variance weighting, on the CPU and the GPU
+4. Count the boxes in the low-noise and the high-noise half
 
 Run with: julia --project=. scmos_detection.jl
 """
@@ -182,7 +182,7 @@ end
 
 low_noise_detected, high_noise_detected = count_by_region(roi_batch, box_size, pixel_size)
 
-println("Detection by Region:")
+println("Boxes by Region (counts, true or false):")
 println("  Low-noise region (left):")
 println(@sprintf("    Expected: %d, Found: %d (%.1f%%)",
     n_low_noise, low_noise_detected, low_noise_detected/n_low_noise*100))
@@ -211,7 +211,7 @@ println()
 println("Variance-Weighted Filtering:")
 println("  ✓ Each pixel weighted by inverse variance in photons²: (qe/readnoise)²")
 println("  ✓ Low-noise pixels contribute more to detection")
-println("  ✓ High-noise pixels down-weighted, reducing false positives")
+println("  ✓ High-noise pixels contribute less")
 println("  ✓ GPU-accelerated via KernelAbstractions.jl")
 println()
 
@@ -219,5 +219,5 @@ println("="^80)
 println("Example complete!")
 println("="^80)
 println()
-println("Key takeaway: Variance-weighted filtering improves detection uniformity")
-println("across sCMOS sensors with spatially-varying noise characteristics.")
+println("Key takeaway: with an SCMOSCamera, each pixel is weighted by the inverse of")
+println("its read-noise variance; no setting is needed.")

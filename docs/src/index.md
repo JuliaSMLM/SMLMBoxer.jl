@@ -131,10 +131,9 @@ The `getboxes()` function implements a multi-stage blob detection pipeline:
 
 3. **Local Maxima Detection**: Identifies peaks in the filtered image above the threshold
 
-4. **Overlap Removal**: Of two equal maxima in one max-pool window, the earlier detection
-   is kept. With
-   `k = max(3, floor(Int, boxsize - overlap))`, detections are at least `cld(k, 2)`
-   pixels apart along either axis.
+4. **Overlap Removal**: With `k = max(3, floor(Int, boxsize - overlap))`, detections are at
+   least `cld(k, 2)` pixels apart along either axis. Of two equal maxima closer than that along
+   both axes, the earlier detection is kept.
 
 5. **ROI Extraction**: Supports odd and even sizes, with corners clamped to the image.
    One box per corner and frame is kept, from the brightest filtered detection.
