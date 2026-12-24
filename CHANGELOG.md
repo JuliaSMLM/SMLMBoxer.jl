@@ -9,16 +9,18 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 ## [Unreleased]
 
 ### Fixed
-- A `psf_sigma` in another unit than the camera's pixel edges raises `ArgumentError`. Micrometers
-  with a camera in nanometers gave no boxes and no message, and nanometers with a camera in
-  micrometers built a filter thousands of pixels wide, which took minutes on a 48 x 48 image. The
-  limits are about 0.09 and 100 pixels. The direct interface raises `ArgumentError` for a `sigma_large` below about
-  0.17 pixel, whose filter is 0 everywhere. Data described in nanometers throughout gives the
-  same boxes as in micrometers, as before.
+- A `psf_sigma` below about 0.09 or above 100 pixels at the camera's pixel size raises
+  `ArgumentError`: the two are in different units. Micrometers with a camera in nanometers gave no
+  boxes and no message, and nanometers with a camera in micrometers built a filter thousands of
+  pixels wide, which took minutes on a 48 x 48 image. Below 0.3 pixel, as with a camera counted in
+  pixels, a warning gives the width. The direct interface raises `ArgumentError` for a
+  `sigma_large` below about 0.17 pixel, whose filter is 0 everywhere. Data described in nanometers
+  throughout gives the same boxes as in micrometers, as before.
 - An sCMOS read noise below about 1e-17 e⁻, such as a very small number standing for "no read
   noise", passed the check for positive values but gave no boxes: the weights left Float32's
-  range. It gives the same boxes as any other uniform read noise.
-- A GPU batch holds at most 2^31 - 1 pixels. With CUDA.jl before 6.5, on a GPU with more than about
+  range. It gives the same boxes as any other uniform read noise. A region of a map above about
+  1e19 e⁻ also gave none.
+- A GPU batch holds fewer than 2^31 pixels. With CUDA.jl before 6.5, on a GPU with more than about
   52 GB free, detections beyond that pixel of a larger batch were lost.
 - The documentation's conversion of boxes to positions was one pixel off for even box sizes and
   ignored the position of a cropped camera. Its quality filter kept nearly every box of pure noise,
@@ -55,8 +57,8 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   offset must be finite.
   **Boxes change** on PSF-aware sCMOS calls with any offset, gain or QE map (not a readnoise
   map): the per-pixel offset no longer enters the filter as signal, and `min_photons` now
-  means the same photon count on every pixel of an offset or gain map. On simulated frames (SMLMSim camera noise, PSF
-  sigma 1.35 pixels, `min_photons` 200 and 500), about 2% of boxes are replaced with an offset
+  means the same photon count on every pixel of an offset or gain map. On simulated frames
+  (SMLMSim camera noise, PSF sigma 1.35 pixels, `min_photons` 200 and 500), about 2% of boxes are replaced with an offset
   map of 3 ADU standard deviation, about 3% with a QE map of 3% spread, and about 5% with a
   gain map of 5% spread; the count stays within 0.2%. Scalar calibration and readnoise maps
   give the same boxes as 0.4.0.

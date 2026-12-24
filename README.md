@@ -30,7 +30,7 @@ roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
     backend      = :auto,   # :cpu, :gpu, or :auto (GPU w/ CPU fallback)
 ))
 
-# Output: ROI patches with camera coordinates
+# Output: ROI patches and where they were cut from the image (pixels, from 1)
 roi_batch.data           # 11×11×n_rois array of image patches
 roi_batch.x_corners      # x (column) corner positions
 roi_batch.y_corners      # y (row) corner positions
@@ -100,7 +100,11 @@ field or pixels at fault:
   free of NaN and Inf (integer images skip that scan). A stack of zero frames returns an empty
   `ROIBatch`.
 - An `SCMOSCamera` needs finite, positive `readnoise`, `gain` and `qe`, scalar or per pixel.
-  For a noise-free readout, use an `IdealCamera` with the image in photons.
+  For a noise-free readout, use an `IdealCamera` with the image in photons. In a read-noise map, a
+  very large value makes the filter ignore a bad pixel; a very small one gives it nearly all the
+  weight and hides the spots around it.
+- `psf_sigma` must be in the unit of the camera's pixel edges. A PSF below about 0.09 or above 100
+  pixels raises, and one below 0.3 pixel warns. A direct `sigma_large` must be at least about 0.17.
 - `min_photons` needs `psf_sigma` (with `psf_sigma` alone, 500 is used), and `psf_sigma` needs a
   camera with square pixels of one size. Other cameras use `sigma_small`/`sigma_large` in pixels.
 - Parameters: `0 < sigma_small < sigma_large`, positive `psf_sigma` and `min_photons`, finite
@@ -148,7 +152,7 @@ which real spots pass it.
 Detections are at least `cld(k, 2)` pixels apart along either axis; raising `overlap`
 allows closer neighbors. Of two equal maxima in one window, the earlier detection is kept.
 An even `k` reaches one pixel farther right and down than left and up, so a mirrored image can
-give slightly different boxes; `boxsize - overlap` odd avoids that.
+give slightly different boxes.
 
 ## Output Format
 

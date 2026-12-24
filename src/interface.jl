@@ -23,7 +23,8 @@ ROI batch with location tracking and processing metadata.
   of the camera's pixel edges.
   Automatically converted to pixels using camera pixel size and sets optimal DoG filter parameters.
   Must be finite and > 0, and between about 0.09 and 100 pixels: a value outside means that
-  `psf_sigma` and the camera are in different units, and raises `ArgumentError`.
+  `psf_sigma` and the camera are in different units, and raises `ArgumentError`. Below 0.3 pixel
+  a warning gives the width in pixels.
   **Requires a camera with uniform square pixels**
   (relative tolerance 1e-4); otherwise use sigma_small/sigma_large in pixels.
 - `min_photons::Union{Real,Nothing}`: Positive finite minimum total photons. Defaults to
@@ -35,7 +36,8 @@ ROI batch with location tracking and processing metadata.
 
 ## Advanced Interface (Direct Control)
 For expert users who want direct control over filter parameters:
-Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be finite.
+Sigmas must be finite with `0 < sigma_small < sigma_large`, `sigma_large` at least about 0.17;
+`minval` must be finite.
 
 - `sigma_small::Real`: Small Gaussian sigma in pixels (default: 1.0).
 - `sigma_large::Real`: Large Gaussian sigma in pixels (default: 2.0).
@@ -374,12 +376,14 @@ end
 """
     gpu_batch_cap(nframes, frame_pixels) -> Int
 
-Most frames in one GPU batch, whatever the free memory: the batch must have at most 2^31 - 1
+Most frames in one GPU batch, whatever the free memory: the batch must have fewer than 2^31
 pixels. CUDA.jl before 6.5 numbers them with an Int32 in `findall`, which finds the detections,
-so later pixels were missed and memory outside the batch was read. A GPU with more than about
-52 GB free can hold such a batch.
+so later pixels were missed and memory outside the batch was read. It numbers whole blocks of up
+to 1024 threads, the last one past the batch's end. A GPU with more than about 52 GB free can
+hold such a batch.
 """
-gpu_batch_cap(nframes, frame_pixels) = min(nframes, max(1, typemax(Int32) ÷ frame_pixels))
+gpu_batch_cap(nframes, frame_pixels) =
+  min(nframes, max(1, (typemax(Int32) - 1024) ÷ frame_pixels))
 
 """
     _process_with_batching(imagestack, args, kernelsize, max_free_mem; use_gpu,

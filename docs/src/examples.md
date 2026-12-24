@@ -169,8 +169,8 @@ For expert users who want precise control over filter parameters.
 
 ```julia
 # Compare filter widths on simulated data, where the true positions (`emitters`) are known.
-# The number of boxes alone is no guide: at one `minval`, a narrower filter gives more boxes,
-# whether or not they hold an emitter.
+# The number of boxes alone is no guide: at one `minval`, a narrower filter gives more boxes, of
+# noise as well.
 half_box = 3  # (boxsize - 1) ÷ 2 for the default boxsize of 7
 pixel_size = 0.1
 
@@ -178,7 +178,7 @@ for sigma in [1.0, 1.3, 1.5, 2.0]
     (tuned, _) = getboxes(imagestack, camera;
         sigma_small = sigma,
         sigma_large = 2.0 * sigma,
-        minval = 10.0,
+        minval = 5.0,
         backend = :cpu)
 
     x = (tuned.x_corners .+ half_box .- 0.5) .* pixel_size
@@ -273,7 +273,7 @@ println("Kept $(length(keep))/$(length(roi_batch)) ROIs")
 for roi in (roi_batch[i] for i in keep)
     # Each roi contains:
     # - roi.data: Image patch
-    # - roi.corner: Position in camera coordinates
+    # - roi.corner: First column and row of the box in the image (pixels, from 1)
     # - roi.frame_idx: Frame number
     # Ready for localization fitting (e.g., GaussMLE.jl)
 end
@@ -310,7 +310,8 @@ n_frames = size(imagestack, 3)
 # getboxes processes entire stack and tracks frame indices
 (roi_batch, info) = getboxes(imagestack, camera;
     psf_sigma = 0.13,
-    min_photons = 500.0)
+    min_photons = 500.0,
+    boxsize = 11)
 
 # Group detections by frame
 detections_per_frame = Dict(f => count(==(f), roi_batch.frame_indices)
