@@ -9,6 +9,30 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 ## [Unreleased]
 
 ### Fixed
+- With `psf_sigma` and a camera whose pixel edges carry Float32 rounding, the place of a crop on the
+  chip could decide the filter. The filter's window is a whole number of pixels, and for common pairs of
+  pixel size and PSF width (0.08 and 0.13 µm, 0.1 and 0.1375 µm; for sCMOS 0.1 and 0.1 µm) it falls exactly
+  on one, so the rounding of the edges gave two crops of one movie windows of different size. The pixel
+  size is now taken over the whole axis, not from the first pixel, and a window above a whole number of
+  pixels by at most 1e-4 of its size counts as that number. Float32 and Float64 cameras, and every
+  crop of a 2048-pixel chip, now get the same window.
+  **Boxes change** for such crops, and for a few pairs also when the camera starts at the chip's first
+  pixel, where Float32 stores the pixel size slightly too small: 0.072 and 0.135 µm, for sCMOS 0.12 and
+  0.14 µm; 11 of 33,371 pairs in steps of 1 nm, and 22 for sCMOS. On simulated spots of 600 photons
+  with an ideal camera, a few percent of the boxes are in only one of the two results at 4 spots per
+  64 x 64 frame, and about 10% at 40; with sCMOS, up to about 2.5%. For all other pairs the window is as
+  before, and only a spot within about 1e-4 of the threshold can change.
+- The examples page called the direct interface without the camera, so the boxes its later sections
+  prepare for fitting carried pixels of 1 µm and no offset, gain or read noise. All documented calls
+  now pass the camera, and the text says what is missing without one.
+- The examples compared numbers of boxes with numbers of emitters and called the ratio accuracy, so
+  90 emitters found and 10 false boxes were 100%. They now match boxes and emitters by position. The
+  documentation's intensity filter counted the camera's offset and kept every box, and its
+  time-series example left frames without a box out of the counts.
+- The documentation says that the direct interface's default `minval` of 0 also gives boxes on
+  noise, that camera types come from SMLMData, that frame numbers are positions in the stack given,
+  and that very small images need more photons than `min_photons`. It no longer says that a filter as
+  wide as the PSF gives the best signal to noise.
 - With an `SCMOSCamera` on the CPU, the filter took nearly the whole call: it computed an exponential
   for every pixel of a square window. It now does the same sums as two one-dimensional passes: with 8
   threads, 100 frames of 256 x 256 take 0.15 s instead of 2.9 s. Filtered values change by rounding
@@ -94,8 +118,7 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   must be positive and within 1e-4 of its axis's pitch (span over pixel count), beyond the
   rounding of its edges (at least single precision, so edges computed in Float32 and stored as
   Float64 pass), and the x and y pitches must agree within 1e-4. Such cameras can
-  use `sigma_small` and `sigma_large` in pixels. A camera that passes keeps 0.4.0's pixel size
-  (the first x pixel's width), so its boxes do not change. Float16 cameras whose stored edges
+  use `sigma_small` and `sigma_large` in pixels. Float16 cameras whose stored edges
   collapse pixels to zero width (above about 1,000 pixels) are refused.
 - sCMOS read noise, gain and QE stored as Float16 no longer overflow the noise variance, which
   is now computed in at least Float32 on both paths: with read noise 20 and QE 0.05, the photon

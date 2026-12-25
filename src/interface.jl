@@ -14,14 +14,15 @@ ROI batch with location tracking and processing metadata.
   images on a GPU, and other element types, are first copied to a host Float32 array.
 - `camera::Union{AbstractCamera,Nothing}`: Optional camera object (IdealCamera or SCMOSCamera) from SMLMData.
   If not provided, an IdealCamera of the image's size with 1 um pixels is created
-  (coordinates in um equal pixels). `psf_sigma` needs a camera given here.
+  (coordinates in um equal pixels), so the result has no pixel size, offset, gain or read noise for
+  a fit. `psf_sigma` needs a camera given here.
   The image's (rows, columns) must match the camera's pixel edges, otherwise raises
   `DimensionMismatch`. Crop the camera together with the image.
 
 ## Primary Interface (Recommended - PSF-Aware)
 - `psf_sigma::Real`: PSF sigma in microns (physical units, e.g., 0.13 for 130nm PSF), the unit
   of the camera's pixel edges.
-  Automatically converted to pixels using camera pixel size and sets optimal DoG filter parameters.
+  Automatically converted to pixels using camera pixel size and sets the DoG filter parameters.
   Must be finite and > 0, and between 0.09 and 100 pixels: a value outside raises
   `ArgumentError`, as `psf_sigma` and the camera are most likely in different units. Below 0.3
   pixel a warning gives the width in pixels.
@@ -44,7 +45,8 @@ Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be fin
 
 - `sigma_small::Real`: Small Gaussian sigma in pixels (default: 1.0).
 - `sigma_large::Real`: Large Gaussian sigma in pixels (default: 2.0).
-- `minval::Real`: DoG filter intensity threshold (default: 0.0).
+- `minval::Real`: DoG filter intensity threshold, in the image's units (default: 0.0, which keeps the
+  local maxima of the noise too: hundreds of boxes per 128 × 128 frame of background alone).
 
 Note: If `psf_sigma` is provided, it overrides sigma_small/sigma_large/minval.
 
@@ -87,7 +89,7 @@ Tuple of `(ROIBatch, BoxesInfo)`:
 - `data`: ROI stack (boxsize × boxsize × n_rois) containing image patches
 - `x_corners`: Vector of each box's first column in the image (pixels, from 1)
 - `y_corners`: Vector of each box's first row in the image (pixels, from 1)
-- `frame_indices`: Vector of frame indices for each ROI
+- `frame_indices`: Vector of frame indices for each ROI: position in the stack given, from 1
 - `camera`: Provided camera, or an IdealCamera of the image's size with 1 um pixels
   (coordinates in um equal pixels)
 - `roi_size`: Size of each ROI (square)
@@ -109,7 +111,7 @@ kernels with standard deviations `sigma_small` and `sigma_large`.
 
 When using the PSF-aware interface with `psf_sigma` (in microns):
 - psf_sigma is converted to pixels using camera pixel size
-- sigma_small = 1.0 × psf_sigma_pixels (matches PSF for optimal blob detection)
+- sigma_small = 1.0 × psf_sigma_pixels (matches the PSF)
 - sigma_large = 2.0 × psf_sigma_pixels (background suppression)
 - minval uses the actual filter kernels' peak response to a pixel-integrated Gaussian
   of min_photons photons, with effective gain 1. The sCMOS reference
@@ -182,7 +184,7 @@ println("Backend: ", info.backend)
 println("Elapsed: ", info.elapsed_s * 1000, " ms")
 
 # Advanced: Direct control over filter parameters
-(roi_batch, info) = getboxes(imagestack;
+(roi_batch, info) = getboxes(imagestack, camera;
     sigma_small = 1.5,  # Custom small Gaussian sigma
     sigma_large = 3.0,  # Custom large Gaussian sigma
     minval = 10.0)      # Custom intensity threshold

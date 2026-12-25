@@ -5,9 +5,10 @@ Demonstrates realistic SMLM detection workflow with sCMOS camera:
 1. Simulate multi-frame blinking data with SMLMSim
 2. Generate sCMOS camera images with spatially-varying noise
 3. Detect spots using variance-weighted DoG filtering
-4. Compare to IdealCamera performance
+4. Detect the same emitters imaged by an ideal camera, for reference
 
-This example shows the advantage of variance-weighted detection for sCMOS data.
+The two runs differ in the camera as well as the detector, so they do not measure what the weights
+gain.
 
 Run with: julia --project=. blinking_workflow_scmos.jl
 """
@@ -252,12 +253,6 @@ println("  Min: $(round(minimum(readnoise_map), digits=2)) e⁻ (center)")
 println("  Max: $(round(maximum(readnoise_map), digits=2)) e⁻ (edges)")
 println("  Mean: $(round(mean(readnoise_map), digits=2)) e⁻")
 println("  Std: $(round(std(readnoise_map), digits=2)) e⁻")
-println()
-
-println("Detection in High-Noise Regions:")
-println("  Variance weighting downweights high-noise pixels")
-println("  → Reduces false positives in noisy regions")
-println("  → Maintains sensitivity in low-noise regions")
 println()
 
 println("="^80)

@@ -4,7 +4,7 @@ Basic Detection Example
 Demonstrates the complete workflow:
 1. Generate synthetic SMLM data with SMLMSim
 2. Detect spots using SMLMBoxer.getboxes()
-3. Validate detection accuracy
+3. Compare the boxes with the true positions
 
 Run with: julia --project=. basic_detection.jl
 """
@@ -164,14 +164,22 @@ if CUDA.functional()
 end
 println()
 
-println("Detection Accuracy:")
-accuracy_clean = length(roi_batch_clean) / length(emitters) * 100
-accuracy_noisy = length(roi_batch_noisy) / length(emitters) * 100
-println(@sprintf("  Clean image: %.1f%%", accuracy_clean))
-println(@sprintf("  Noisy image: %.1f%%", accuracy_noisy))
-if CUDA.functional()
-    accuracy_gpu = length(roi_batch_gpu) / length(emitters) * 100
-    println(@sprintf("  GPU: %.1f%%", accuracy_gpu))
+# The number of boxes alone hides errors (90 emitters found and 10 false boxes also make 100), so match
+# by position: within 0.2 μm. The emitters are 2.3 μm apart, so a box belongs to one at most.
+function match_boxes(roi_batch, emitters, pixel_size; radius=0.2)
+    half_box = (roi_batch.roi_size - 1) ÷ 2
+    x = (roi_batch.x_corners .+ half_box .- 0.5) .* pixel_size
+    y = (roi_batch.y_corners .+ half_box .- 0.5) .* pixel_size
+    found = count(e -> any(hypot.(x .- e.x, y .- e.y) .< radius), emitters)
+    false_boxes = count(k -> !any(e -> hypot(x[k] - e.x, y[k] - e.y) < radius, emitters), eachindex(x))
+    return found, false_boxes
+end
+
+println("Boxes against True Positions:")
+for (name, batch) in (("Clean image", roi_batch_clean), ("Noisy image", roi_batch_noisy), ("GPU", roi_batch_gpu))
+    batch === nothing && continue
+    found, false_boxes = match_boxes(batch, emitters, pixel_size)
+    println("  $name: found $found of $(length(emitters)) emitters, $false_boxes boxes without one")
 end
 println()
 
