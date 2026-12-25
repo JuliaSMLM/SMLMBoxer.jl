@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface break. Releases before
 0.3.1 are described in the [GitHub release notes](https://github.com/JuliaSMLM/SMLMBoxer.jl/releases).
 
-## [Unreleased]
+## [0.4.1] - 2026-12-25
 
 ### Fixed
 - With `psf_sigma` and a camera whose pixel edges carry Float32 rounding, the place of a crop on the
