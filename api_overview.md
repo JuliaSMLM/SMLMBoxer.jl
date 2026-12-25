@@ -25,7 +25,8 @@ Detects blob-like features by subtracting two Gaussian-blurred versions of the i
 ### PSF-Aware Detection (Recommended)
 Specify physical PSF parameters (in microns), automatically converted to optimal filter settings:
 - **psf_sigma**: PSF sigma in microns (e.g., 0.13 for 130nm PSF)
-- **min_photons**: Total photon threshold (automatically converted to DoG intensity threshold)
+- **min_photons**: Total photon threshold (automatically converted to DoG intensity threshold), in
+  photons before the quantum efficiency; for spots of at least `N` photoelectrons, use `N / qe`
 
 ### Variance-Weighted Filtering (sCMOS)
 When `SCMOSCamera` is provided, implements SMITE-style inverse variance weighting:
@@ -199,6 +200,9 @@ After clamping, keep the brightest filtered detection per corner and frame.
 - `min_photons::Union{Real,Nothing}` - Photon threshold (default: nothing; 500.0 with psf_sigma). A noise-free,
   pixel-integrated Gaussian centered on a pixel just reaches the threshold at this
   count. See `BoxerConfig` for subpixel-position effects.
+  With an `SCMOSCamera` the count is in photons before the quantum efficiency, while a fit of the
+  boxes usually reports photoelectrons (GaussMLE does, in a field also called `photons`): for
+  spots of at least `N` photoelectrons, give `min_photons = N / qe`.
 
 *Advanced Interface (Direct Control):*
 - `sigma_small::Real` - Small Gaussian sigma in pixels (default: 1.0)

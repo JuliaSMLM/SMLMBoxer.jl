@@ -42,6 +42,9 @@ Use either PSF-aware interface (psf_sigma + min_photons) or advanced interface
   PSF sigma of 1.35 pixels (0.135 µm on 0.1 µm pixels), 1.2× at 1 pixel and
   1.5× at 0.7 pixel. Within a few pixels of the image border, a spot centered on a pixel needs
   0.9 to 1.25 times this count at 1.3 pixels.
+  With an `SCMOSCamera` the count is in photons before the quantum efficiency, while a fit of the
+  boxes usually reports photoelectrons (GaussMLE does, in a field also called `photons`): for
+  spots of at least `N` photoelectrons, give `min_photons = N / qe`.
 
 ## Advanced Interface (Direct Control)
 Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be finite.
@@ -333,7 +336,7 @@ keyword arguments rather than constructing this directly.
 - `min_photons::Union{Real,Nothing}`: Positive finite photon threshold. Defaults to
   `nothing`; requires `psf_sigma`. With `psf_sigma`, omission uses 500.0. A noise-free,
   pixel-integrated Gaussian centered on a pixel just reaches the threshold at this
-  photon count. See `BoxerConfig` for subpixel-position effects.
+  photon count, before the quantum efficiency. See `BoxerConfig` for subpixel-position effects.
 
 When psf_sigma is provided:
 - Converted to pixels using camera pixel size

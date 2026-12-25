@@ -108,6 +108,9 @@ field or pixels at fault:
   raises, and one below 0.3 pixel warns.
 - `min_photons` needs `psf_sigma` (with `psf_sigma` alone, 500 is used), and `psf_sigma` needs a
   camera with square pixels of one size. Other cameras use `sigma_small`/`sigma_large` in pixels.
+- With an `SCMOSCamera`, `min_photons` is in photons before the quantum efficiency. A fit usually
+  reports photoelectrons (GaussMLE does, in a field also called `photons`): for spots of at least
+  `N` photoelectrons, give `min_photons = N / qe`.
 - Parameters: `0 < sigma_small < sigma_large`, positive `psf_sigma` and `min_photons`, finite
   `minval`, `boxsize >= 1`, `overlap >= 0`, `backend` in `:cpu`, `:gpu`, `:auto`, timeouts
   `>= 0`.
