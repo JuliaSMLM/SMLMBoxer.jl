@@ -13,12 +13,12 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   variance plus the shot noise of the frame's background, not of its read noise alone. **Boxes
   change** for a camera with a read-noise or QE map. On simulated images with a read-noise map of
   0.35 lognormal spread around 1.5 e⁻, dim spots found at one false box per frame rise from 80% to
-  82% at a background of 0.5 photons per pixel (spots of 56 photons), from 43% to 78% at 10 (101
+  84% at a background of 0.5 photons per pixel (spots of 56 photons), from 43% to 78% at 10 (101
   photons), and from 28% to 68% at 50 (196 photons). The photons a single spot needs vary less with
   its pixel's read noise. Uniform calibration gives the same boxes. The direct interface is
   unchanged. Speed is unchanged from 128 x 128 pixels up; tens of thousands of smaller frames in one
   GPU call take up to a few times longer. The dark part of a frame whose median is much brighter can
-  lose spots near noisy pixels: detect on such parts separately.
+  get false boxes at noisy pixels: detect on such parts separately.
 
 ### Fixed
 - A `psf_sigma` below 0.09 or above 100 pixels at the camera's pixel size raises `ArgumentError`: most

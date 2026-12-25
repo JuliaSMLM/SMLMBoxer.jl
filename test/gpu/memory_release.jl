@@ -23,8 +23,11 @@ using Test, SMLMBoxer, CUDA
         # 64 MiB input: about 384 MiB with the standard-path memory estimate.
         image = zeros(Float32, 256, 256, 256)
         image[128, 128, :] .= 2000f0
+        # Without the garbage collector, which would hide arrays that were not freed.
+        GC.enable(false)
         roi, info = getboxes(image, camera; kw...)
         after = process_memory(dev)
+        GC.enable(true)
         @test info.backend == :gpu
         @test length(roi) == 256
         println("release|camera=", typeof(camera), "|before=", before, "|after=", after)
