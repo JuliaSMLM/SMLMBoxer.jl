@@ -163,7 +163,6 @@ if CUDA.functional()
 
     println("Variance-weighted detection (GPU) found $(result_weighted_gpu.metadata.ndetections) spots")
     println("GPU acceleration via KernelAbstractions.jl")
-    println("Same kernel code runs on CPU/GPU (device-agnostic)")
 else
     println("CUDA not available - GPU acceleration disabled")
     println("Install CUDA.jl and have compatible GPU for GPU support")

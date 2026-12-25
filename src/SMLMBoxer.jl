@@ -17,7 +17,7 @@ module SMLMBoxer
 
 using NNlib: NNlib
 using CUDA: CUDA, CUDABackend, CuArray
-using KernelAbstractions: KernelAbstractions, @Const, @index, @kernel, @ndrange, CPU
+using KernelAbstractions: KernelAbstractions, @Const, @index, @kernel, CPU
 using PrecompileTools: @compile_workload, @setup_workload
 
 # Re-export ROIBatch and SingleROI from SMLMData for convenience

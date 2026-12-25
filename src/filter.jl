@@ -199,7 +199,7 @@ end
 Apply variance-weighted DoG filtering. PSF-aware sCMOS input is converted per pixel
 from ADU to photons on an owned copy, with variance (readnoise / qe)^2 in photons².
 Direct parameters retain the original ADU image and variance (readnoise / gain)^2.
-The same inverse-variance convolution runs on CPU and GPU.
+The inverse-variance convolution is the same on CPU and GPU, to Float32 rounding.
 
 # Arguments
 - `imagestack`: Input image data (rows, cols, 1, frames)
@@ -301,64 +301,43 @@ function convert_detection_to_photons!(input, camera::SCMOSCamera; use_gpu::Bool
 end
 
 """
-    variance_weighted_gaussian_kernel!(output, input, variance, sigma, winsize)
+    gaussian_sums!(output, buffer, input, gaussian)
 
-KernelAbstractions kernel for variance-weighted Gaussian convolution.
-Implements SMITE-style inverse variance weighting.
-
-This follows the same KernelAbstractions pattern used in GaussMLE.jl (kernel-abstract branch)
-for seamless CPU/GPU execution and consistent API across JuliaSMLM packages.
-
-# Arguments
-- `output`: Output array (nrows, ncols)
-- `input`: Input array (nrows, ncols)
-- `variance`: Variance map (nrows, ncols)
-- `sigma`: Gaussian sigma
-- `winsize`: Window size (pixels)
-
-# Note
-Same kernel code runs on CPU (via CPU() backend) or GPU (via CUDABackend()).
-Backend is selected automatically based on use_gpu parameter.
+For each pixel of the matrix `input`, the sum of its neighbors times a square Gaussian window cut at
+the image border. The window is the product of a row and a column factor, `gaussian[k]` for the
+offset `k - 1 - length(gaussian) ÷ 2`, so the sum is done as one pass down the columns, into
+`buffer`, and one along the rows. All three matrices have the same size.
 """
-@kernel function variance_weighted_gaussian_kernel!(output, input, variance, sigma, winsize)
-    i, j = @index(Global, NTuple)
-    nrows, ncols = @ndrange()
-
-    # Window bounds
-    row_start = max(1, i - winsize)
-    row_end = min(nrows, i + winsize)
-    col_start = max(1, j - winsize)
-    col_end = min(ncols, j + winsize)
-
-    # Accumulate variance-weighted sum
-    weightsum = zero(eltype(input))
-    varsum = zero(eltype(variance))
-
-    for ii in row_start:row_end
-        for jj in col_start:col_end
-            # Gaussian weight
-            dist_sq = Float32((ii-i)^2 + (jj-j)^2)
-            gauss_weight = exp(-dist_sq / (2 * sigma^2))
-
-            # Inverse variance weight
-            inv_var_weight = gauss_weight / variance[ii, jj]
-
-            # Accumulate
-            varsum += inv_var_weight
-            weightsum += inv_var_weight * input[ii, jj]
+function gaussian_sums!(output::AbstractMatrix{T}, buffer::Matrix{T}, input::Matrix{T},
+                        gaussian::Vector{T}) where T<:Real
+    axes(output) == axes(buffer) == axes(input) ||
+        throw(DimensionMismatch("output, buffer and input must have the same size"))
+    isodd(length(gaussian)) || throw(ArgumentError("the Gaussian must have an odd length"))
+    nrows, ncols = size(input)
+    winsize = length(gaussian) ÷ 2
+    fill!(buffer, zero(T))
+    fill!(output, zero(T))
+    @inbounds for j in 1:ncols, d in -winsize:winsize
+        g = gaussian[d + winsize + 1]
+        @simd for i in max(1, 1 - d):min(nrows, nrows - d)
+            buffer[i, j] += g * input[i + d, j]
         end
     end
-
-    # Normalized result
-    output[i, j] = weightsum / varsum
+    @inbounds for j in 1:ncols, d in max(-winsize, 1 - j):min(winsize, ncols - j)
+        g = gaussian[d + winsize + 1]
+        @simd for i in 1:nrows
+            output[i, j] += g * buffer[i, j + d]
+        end
+    end
+    return output
 end
 
 """
     variance_weighted_gaussian_kernel_batched!(output, input, variance, sigma, winsize, nrows, ncols)
 
-Batched KernelAbstractions kernel for variance-weighted Gaussian convolution.
-Processes all frames in a single kernel launch via 3D ndrange=(nrows, ncols, nframes),
-eliminating per-frame launch overhead.
+Batched KernelAbstractions kernel for variance-weighted Gaussian convolution on the GPU.
+Implements SMITE-style inverse variance weighting. Processes all frames in a single kernel
+launch via 3D ndrange=(nrows, ncols, nframes), eliminating per-frame launch overhead.
 
 # Arguments
 - `output`: Output array (nrows, ncols, 1, nframes)
@@ -404,8 +383,10 @@ end
 """
     convolve_variance_weighted(imagestack, variance_map, sigma, use_gpu)
 
-Apply variance-weighted Gaussian convolution using KernelAbstractions.
-Device-agnostic: works on CPU and GPU with same code.
+Apply variance-weighted Gaussian convolution: each pixel becomes the sum of its neighbors times
+`gaussian / variance`, over the sum of these weights, in a window cut at the image border. The GPU
+sums the window directly in a kernel; the CPU does each sum as two one-dimensional passes
+(`gaussian_sums!`), with the frames shared among the threads. They agree to Float32 rounding.
 
 Follows same pattern as `convolve()`: stays on GPU if use_gpu=true,
 letting interface.jl handle memory batching for both paths uniformly.
@@ -424,6 +405,8 @@ function convolve_variance_weighted(imagestack::AbstractArray{T},
                                     sigma::Float32,
                                     use_gpu::Bool) where T<:Real
     nrows, ncols, _, nframes = size(imagestack)
+    size(variance_map) == (nrows, ncols) || throw(DimensionMismatch(
+        "the variance map is $(size(variance_map)), the image $((nrows, ncols))"))
 
     # Gaussian kernel window size
     winsize = variance_gaussian_window(sigma)
@@ -456,17 +439,25 @@ function convolve_variance_weighted(imagestack::AbstractArray{T},
                 failed=!completed)
         end
     else
-        backend = CPU()
         filtered = similar(imagestack)
-        kernel! = variance_weighted_gaussian_kernel!(backend)
-
-        for frame in 1:nframes
-            input_frame = @view imagestack[:, :, 1, frame]
-            output_frame = @view filtered[:, :, 1, frame]
-            kernel!(output_frame, input_frame, variance_map, sigma, winsize, ndrange=(nrows, ncols))
+        # Offsets that reach past the whole image add nothing, however wide sigma is.
+        reach = min(winsize, max(1, nrows, ncols) - 1)
+        gaussian = T[exp(-Float32(d^2) / (2 * sigma^2)) for d in -reach:reach]
+        weight = Matrix{T}(undef, nrows, ncols)
+        weight .= inv.(variance_map)
+        weightsum = gaussian_sums!(similar(weight), similar(weight), weight, gaussian)
+        chunks = Iterators.partition(1:nframes, max(1, cld(nframes, Threads.nthreads())))
+        @sync for frames in chunks
+            Threads.@spawn begin
+                weighted, buffer = similar(weight), similar(weight)
+                for frame in frames
+                    output = @view filtered[:, :, 1, frame]
+                    weighted .= weight .* @view(imagestack[:, :, 1, frame])
+                    gaussian_sums!(output, buffer, weighted, gaussian)
+                    output ./= weightsum
+                end
+            end
         end
-
-        KernelAbstractions.synchronize(backend)
         return filtered
     end
 end

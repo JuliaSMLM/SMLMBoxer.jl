@@ -215,3 +215,58 @@ end
     @test info isa BoxesInfo
     @test info.elapsed_s > 0
 end
+
+# The definition of the weighted filter, one pixel at a time in Float64.
+function direct_weighted_gaussian(image, variance, sigma)
+    w = ceil(Int, 3 * sigma)
+    rows, cols = axes(image)
+    return [
+        begin
+            window = [(ii, jj) for ii in max(1, i-w):min(last(rows), i+w), jj in max(1, j-w):min(last(cols), j+w)]
+            weights = [exp(-((ii-i)^2 + (jj-j)^2) / (2 * Float64(sigma)^2)) / Float64(variance[ii, jj]) for (ii, jj) in window]
+            sum(weights .* [Float64(image[ii, jj]) for (ii, jj) in window]) / sum(weights)
+        end for i in rows, j in cols
+    ]
+end
+
+@testset "CPU weighted filter equals the direct sum over its window" begin
+    rng = Xoshiro(5)
+    # 5 x 40 and 9 x 1 are smaller than the window; 11 frames are shared unevenly among threads.
+    for dims in ((33, 21), (5, 40), (9, 1), (1, 1)), sigma in (0.4f0, 1.3f0, 2.6f0)
+        variance = Float32.(1 .+ rand(rng, dims...))
+        variance[rand(rng, dims...) .< 0.1] .= 400f0
+        images = 100f0 .+ 10f0 .* randn(rng, Float32, dims..., 1, 11)
+        original = copy(images)
+        filtered = SMLMBoxer.convolve_variance_weighted(images, variance, sigma, false)
+        reference = stack(direct_weighted_gaussian(images[:, :, 1, f], variance, sigma) for f in 1:11)
+        @test size(filtered) == size(images)
+        @test maximum(abs, filtered[:, :, 1, :] .- reference) < 1e-4
+        @test images == original
+        # A frame's result does not depend on the frames beside it.
+        @test SMLMBoxer.convolve_variance_weighted(images[:, :, :, 7:7], variance, sigma, false) == filtered[:, :, :, 7:7]
+        @test SMLMBoxer.convolve_variance_weighted(@view(images[:, :, :, 2:3]), variance, sigma, false) == filtered[:, :, :, 2:3]
+    end
+
+    # Weights at both limits of `get_weighting_variance`, 60 orders of magnitude apart.
+    variance = ones(Float32, 33, 21)
+    variance[1:16, :] .= 1f30
+    variance[20, 11] = 1f-30
+    image = 1f5 .* rand(rng, Float32, 33, 21, 1, 1)
+    filtered = SMLMBoxer.convolve_variance_weighted(image, variance, 2.6f0, false)
+    @test all(isfinite, filtered)
+    reference = direct_weighted_gaussian(image[:, :, 1, 1], variance, 2.6f0)
+    @test maximum(abs, filtered[:, :, 1, 1] ./ reference .- 1) < 1e-5
+
+    # A sigma far wider than the image gives each frame's weighted mean, at once and in little memory.
+    variance = Float32.(1 .+ rand(rng, 33, 21))
+    wide = SMLMBoxer.convolve_variance_weighted(image, variance, 1f9, false)
+    weighted_mean = sum(Float64.(image[:, :, 1, 1]) ./ variance) / sum(1 ./ Float64.(variance))
+    @test maximum(abs, wide ./ weighted_mean .- 1) < 1e-5
+    @test (@allocated SMLMBoxer.convolve_variance_weighted(image, variance, 1f9, false)) < 10^6
+
+    double = 100 .+ randn(rng, 33, 21, 1, 2)
+    @test SMLMBoxer.convolve_variance_weighted(double, ones(33, 21), 1.3f0, false) isa Array{Float64,4}
+    @test size(SMLMBoxer.convolve_variance_weighted(image[:, :, :, 1:0], variance, 1.3f0, false)) == (33, 21, 1, 0)
+    @test_throws DimensionMismatch SMLMBoxer.convolve_variance_weighted(image, ones(Float32, 32, 21), 1.3f0, false)
+    @test_throws ArgumentError SMLMBoxer.gaussian_sums!(ones(3, 3), ones(3, 3), ones(3, 3), ones(2))
+end

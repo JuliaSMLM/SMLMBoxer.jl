@@ -13,7 +13,7 @@ SMLMBoxer.jl is a high-performance Julia package for detecting particles and blo
 - **Variance-Weighted Filtering**: sCMOS pixels are weighted by the inverse of their read-noise variance
 - **ROIBatch Integration**: Seamless integration with SMLMData.jl coordinate system
 - **Flexible Interface**: Both user-friendly PSF-aware and expert-level direct control modes
-- **KernelAbstractions Kernels**: GPU filtering and pooling, and sCMOS filtering on both CPU and GPU
+- **KernelAbstractions Kernels**: filtering and pooling on the GPU
 
 ## Installation
 

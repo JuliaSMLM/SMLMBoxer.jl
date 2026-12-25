@@ -39,7 +39,7 @@ imagestack → reshape → DoG filter → local maxima → overlap removal → b
 | `SMLMBoxer.jl` | Module definition, imports, exports |
 | `types.jl` | `BoxerConfig`, `BoxesInfo`, `GetBoxesArgs` (internal); PSF-to-pixel conversion logic |
 | `interface.jl` | `getboxes()` public API (2 calling conventions); batching logic; GPU retry loop |
-| `filter.jl` | DoG filtering — standard path via NNlib (CPU) / KernelAbstractions kernel (GPU), variance-weighted path via KernelAbstractions |
+| `filter.jl` | DoG filtering — standard path via NNlib (CPU) / KernelAbstractions kernel (GPU), variance-weighted path via two one-dimensional passes (CPU) / KernelAbstractions kernel (GPU) |
 | `localmax.jl` | Local maxima: NNlib max pooling (CPU), KernelAbstractions kernel (GPU); sparse GPU coordinate extraction |
 | `coords.jl` | Coordinate extraction (`maxima2coords`, `_gpu_maxima2coords`); `removeoverlap()` |
 | `boxes.jl` | ROI patch cutting (`getboxstack`, `fillbox!`); handles image boundary cases |
@@ -51,7 +51,7 @@ imagestack → reshape → DoG filter → local maxima → overlap removal → b
 The DoG filter routes based on camera type:
 
 - **Standard DoG** (IdealCamera or no camera): NNlib convolution on CPU, KernelAbstractions kernel on GPU. Fast, simple.
-- **Variance-weighted DoG** (SCMOSCamera): KernelAbstractions custom kernels. Per-pixel inverse-variance weighting. Same code runs on CPU and GPU via KA backend dispatch.
+- **Variance-weighted DoG** (SCMOSCamera): Per-pixel inverse-variance weighting. Two one-dimensional passes per frame on CPU (`gaussian_sums!`), KernelAbstractions kernel on GPU; they agree to Float32 rounding.
 
 ### GPU Contention Handling
 
