@@ -96,10 +96,10 @@ boxes(roi) = sort(collect(zip(Int.(roi.y_corners), Int.(roi.x_corners), Int.(roi
         counts = Float32.((spot .+ 5) ./ 0.5 .+ 100)
         for qe in (1.0, 0.8, 0.5)
             camera = SCMOSCamera(n, n, 0.1, 1.5; offset=100.0, gain=0.5, qe)
-            boxes(electrons) = length(first(getboxes(counts, camera; psf_sigma=0.13,
+            nboxes(electrons) = length(first(getboxes(counts, camera; psf_sigma=0.13,
                 min_photons=electrons / qe, boxsize=9, backend=:cpu)))
-            @test boxes(450) == 1
-            @test boxes(550) == 0
+            @test nboxes(450) == 1
+            @test nboxes(550) == 0
         end
     end
 

@@ -108,9 +108,6 @@ field or pixels at fault:
   raises, and one below 0.3 pixel warns.
 - `min_photons` needs `psf_sigma` (with `psf_sigma` alone, 500 is used), and `psf_sigma` needs a
   camera with square pixels of one size. Other cameras use `sigma_small`/`sigma_large` in pixels.
-- With an `SCMOSCamera`, `min_photons` is in photons before the quantum efficiency. A fit usually
-  reports photoelectrons (GaussMLE does, in a field also called `photons`): for spots of at least
-  `N` photoelectrons, give `min_photons = N / qe`.
 - Parameters: `0 < sigma_small < sigma_large`, positive `psf_sigma` and `min_photons`, finite
   `minval`, `boxsize >= 1`, `overlap >= 0`, `backend` in `:cpu`, `:gpu`, `:auto`, timeouts
   `>= 0`.
@@ -123,6 +120,11 @@ or QE map also changes the weights, and with them the threshold of a single spot
 on a pixel with twice the read noise of its neighbors needs 1.08 times `min_photons` at a PSF sigma
 of 1.3 pixels, and 1.15 times at 1 pixel. Boxes are still cut from the ADU image. The direct
 interface filters the image as given, and `minval` stays in its units.
+
+With an `SCMOSCamera`, `min_photons` counts photons before the quantum efficiency, while a
+GaussMLE fit of the boxes reports photoelectrons, in a field also called `photons`. To put the
+threshold at `N` photoelectrons, give `min_photons = N / qe`; with a QE map use its median, and
+the threshold in photoelectrons then follows the local QE.
 
 **PSF-aware (recommended)** — physical units, automatic filter configuration:
 

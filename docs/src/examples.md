@@ -86,6 +86,12 @@ pixel, `(adu - offset) * gain / qe`, weighting each pixel by `1 / (readnoise / q
 still cut from the ADU image. The direct interface (`sigma_small`, `sigma_large`, `minval`)
 filters the image as given, weighted by `1 / (readnoise / gain)^2` in ADU².
 
+With an `SCMOSCamera`, `min_photons` counts photons before the quantum efficiency, while a
+GaussMLE fit of the boxes reports photoelectrons, in a field also called `photons`. To put the
+threshold at `N` photoelectrons, give `min_photons = N / qe`; with a QE map use its median, and
+the threshold in photoelectrons then follows the local QE. In this example, with a QE of 0.9,
+500 photons are 450 photoelectrons.
+
 The image dimensions must match the camera's pixel edges.
 
 ### Creating sCMOS Camera

@@ -27,7 +27,7 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   because it took the noise from each box's darkest pixels. Its filter-width example called the
   width with the most boxes the best one, and left the examples after it an empty result.
 - The documentation did not say that `min_photons` with an `SCMOSCamera` counts photons before the
-  quantum efficiency, while fits usually report photoelectrons. It now does, with the conversion.
+  quantum efficiency, while a GaussMLE fit reports photoelectrons. It now does, with the conversion.
 - On a computer with more than one GPU, `getboxes` left the caller's task, and the default for
   new tasks, on the GPU it had chosen (the one with the most free memory). The caller's own
   GPU arrays then failed with `ArgumentError: cannot take the GPU address of inaccessible device

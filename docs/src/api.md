@@ -42,9 +42,6 @@ Invalid parameters raise `ArgumentError` naming the field and value.
 
 `min_photons` calibrates the filtered peak of a noise-free, pixel-integrated Gaussian
 centered on a pixel. At exactly that photon count it just reaches the threshold.
-With an `SCMOSCamera` the count is in photons before the quantum efficiency, while a fit of the
-boxes usually reports photoelectrons (GaussMLE does, in a field also called `photons`): for
-spots of at least `N` photoelectrons, give `min_photons = N / qe`.
 See [`BoxerConfig`](@ref) for subpixel-position effects. Each camera path uses its
 own filter kernels, with uniform variance as the sCMOS reference.
 
