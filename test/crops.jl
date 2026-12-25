@@ -8,7 +8,7 @@ using MicroscopePSFs: GaussianPSF
             size(first(SMLMBoxer.dog_kernel_pair(args.sigma_small, args.sigma_large)), 1)
     end
     ideal(x, y) = IdealCamera(x, y)
-    scmos(x, y) = SCMOSCamera(x, y; readnoise=1.5f0)
+    scmos(x, y) = SCMOSCamera(x, y; readnoise=eltype(x)(1.5))
 
     # Pixel sizes and PSF widths (µm) whose window is a whole number of pixels: 8 PSF widths for an
     # ideal camera, 3 and 6 for sCMOS. The rounding of Float32 edges, which depends on the crop's
