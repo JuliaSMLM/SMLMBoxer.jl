@@ -46,8 +46,7 @@ julia --project=. blinking_workflow_scmos.jl
 - ✓ Spatially-varying readnoise map (realistic sCMOS)
 - ✓ Full camera noise model (QE, Poisson, readnoise, gain, offset)
 - ✓ **Variance-weighted DoG filtering** (sCMOS-optimized)
-- ✓ Side-by-side comparison with IdealCamera
-- ✓ Shows advantage of variance weighting
+- ✓ The same emitters imaged by an IdealCamera, for reference (it does not measure what the weights gain)
 
 ---
 
@@ -92,12 +91,12 @@ Blinking workflow examples print:
 - Image generation statistics
 - Detection parameters (PSF-aware interface values)
 - Per-frame detection statistics
-- Overall detection rate and processing speed
+- Boxes per simulated emitter and processing speed
 
 Algorithm validation examples print:
 - Ground truth emitter count
 - Detected spot count
-- Detection accuracy
+- Emitters found by position, and boxes without an emitter
 - CPU/GPU performance comparison
 
 ## Standard Workflow Pattern

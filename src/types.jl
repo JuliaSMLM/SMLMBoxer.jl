@@ -41,7 +41,8 @@ Use either PSF-aware interface (psf_sigma + min_photons) or advanced interface
   photon count. A spot centered on a pixel corner needs more photons, about 1.1× at a
   PSF sigma of 1.35 pixels (0.135 µm on 0.1 µm pixels), 1.2× at 1 pixel and
   1.5× at 0.7 pixel. Within a few pixels of the image border, a spot centered on a pixel needs
-  0.9 to 1.25 times this count at 1.3 pixels.
+  0.9 to 1.25 times this count at 1.3 pixels, in images of at least 11 × 11 pixels; in the middle of
+  a 7 × 7 image it needs about 1.4 times.
   With an `SCMOSCamera`, `min_photons` counts photons before the quantum efficiency, while a
   GaussMLE fit of the boxes reports photoelectrons, in a field also called `photons`. To put the
   threshold at `N` photoelectrons, give `min_photons = N / qe`; with a QE map use its median, and
@@ -52,7 +53,8 @@ Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be fin
 
 - `sigma_small::Float64`: Small Gaussian sigma in pixels (default: 1.0)
 - `sigma_large::Float64`: Large Gaussian sigma in pixels (default: 2.0)
-- `minval::Float64`: DoG intensity threshold (default: 0.0)
+- `minval::Float64`: DoG intensity threshold, in the image's units (default: 0.0, which keeps the
+  local maxima of the noise too: hundreds of boxes per 128 × 128 frame of background alone)
 
 ## Box Parameters
 `boxsize >= 1` must fit both image dimensions; `overlap` must be finite and >= 0.
@@ -218,8 +220,8 @@ sigmas. The rules, with each axis's pitch its span over its pixel count:
 - `camera`: Camera object (IdealCamera or SCMOSCamera)
 
 # Returns
-- Pixel size in microns, Float64: the first x pixel's width, as in 0.4.0, so a camera that
-  passes gets the same filters as before.
+- Pixel size in microns, Float64: the pitch of the x axis. A single pixel's width in Float32 edges
+  depends on where the image was cropped; over the whole axis the rounding nearly cancels.
 """
 function get_pixel_size(camera::AbstractCamera)
     x = axis_pitch(camera.pixel_edges_x)
@@ -228,7 +230,7 @@ function get_pixel_size(camera::AbstractCamera)
         abs(x.pitch - y.pitch) <= 1e-4 * max(x.pitch, y.pitch) + x.uncertainty + y.uncertainty ||
         throw(ArgumentError("psf_sigma requires uniform square pixels (relative tolerance 1e-4); " *
             "this camera can use sigma_small/sigma_large in pixels"))
-    return Float64(camera.pixel_edges_x[2] - camera.pixel_edges_x[1])
+    return x.pitch
 end
 
 """

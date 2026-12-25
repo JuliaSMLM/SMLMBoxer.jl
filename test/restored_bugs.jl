@@ -182,17 +182,17 @@ end
         # camera is uniform within that rounding, is accepted, and a spot simulated there is found.
         far = Float32.(1000 .+ (0:33) .* 0.1)
         far_camera = IdealCamera(far, far)
-        @test SMLMBoxer.get_pixel_size(far_camera) ≈ 0.1 rtol=1e-3
+        @test SMLMBoxer.get_pixel_size(far_camera) ≈ 0.1 rtol=1e-4
         far_spot = Emitter2DFit{Float64}(1001.65, 1001.65, 2000., 0., 0., 0., 0., 0.; frame=1)
         far_image, _ = gen_images(BasicSMLD([far_spot], far_camera, 1, 1), GaussianPSF(0.13);
             threaded=false, sampling=32)
         rois, _ = getboxes(Float32.(far_image), far_camera; psf_sigma=0.13, backend=:cpu)
         @test length(rois) == 1
-        # Cameras built from a pixel count and size keep 0.4.0's pixel size (the first width), so
-        # their filters and boxes do not change; that includes unequal counts in Float16.
+        # Cameras built from a pixel count and size keep 0.4.0's pixel size (the first width) to
+        # rounding; that includes unequal counts in Float16.
         for cam in (IdealCamera(33, 33, 0.16f0), IdealCamera(2048, 2048, 0.1f0),
                     IdealCamera(32, 33, Float16(0.1)), SCMOSCamera(32, 33, Float16(0.1), Float16(1.6)))
-            @test SMLMBoxer.get_pixel_size(cam) == Float64(cam.pixel_edges_x[2] - cam.pixel_edges_x[1])
+            @test SMLMBoxer.get_pixel_size(cam) ≈ cam.pixel_edges_x[2] - cam.pixel_edges_x[1] rtol=1e-6
         end
         # Edge rounding is allowed per pixel and per axis only: pixels that differ between x and
         # y, a width more than 1e-4 from its axis's pitch, and a backward edge are refused.

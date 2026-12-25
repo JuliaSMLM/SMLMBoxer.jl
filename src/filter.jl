@@ -67,22 +67,32 @@ function dog_kernel(sigma_small::Float32, sigma_large::Float32)
 end
 
 """
+    round_up_width(width) -> Int
+
+`width` in pixels, rounded up; one above a whole number by at most 1e-4 of its size counts as that
+number. Common pixel sizes and PSF widths fall on a whole number (8 × 0.13 µm / 0.08 µm = 13), and
+the rounding of a camera's edges, which depends on where the image was cropped, then put the width
+just above or below it: two crops of one movie were filtered with windows of different size.
+"""
+round_up_width(width::Float32) = ceil(Int, width * (1 - 1f-4))
+
+"""
     dog_kernel_pair(sigma_small, sigma_large)
 
 Return the two normalized Gaussian kernels used by `dog_kernel`, with the same odd size.
 """
 function dog_kernel_pair(sigma_small::Float32, sigma_large::Float32)
     minkernelsize = 3
-    kernelsize = max(minkernelsize, Int(ceil(sigma_large * 4)))
-    # Round up to nearest odd number for symmetry when using SamePad 
-    kernelsize = isodd(ceil(kernelsize)) ? ceil(kernelsize) : ceil(kernelsize) + 1
+    kernelsize = max(minkernelsize, round_up_width(sigma_large * 4))
+    # Round up to nearest odd number for symmetry when using SamePad
+    kernelsize = isodd(kernelsize) ? kernelsize : kernelsize + 1
     kernel_small = gaussian_2d(sigma_small, kernelsize)
     kernel_large = gaussian_2d(sigma_large, kernelsize)
     return kernel_small, kernel_large
 end
 
 """Half-width of the sCMOS Gaussian window, shared with photon calibration."""
-variance_gaussian_window(sigma::Float32) = ceil(Int, 3 * sigma)
+variance_gaussian_window(sigma::Float32) = round_up_width(3 * sigma)
 
 """
     dog_filter(imagestack, args; use_gpu=args.use_gpu)

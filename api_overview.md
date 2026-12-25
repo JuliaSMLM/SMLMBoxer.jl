@@ -18,12 +18,13 @@ Note: `SMLMBoxer.api()` is available but not exported to avoid conflicts with ot
 
 ### Difference of Gaussians (DoG) Filtering
 Detects blob-like features by subtracting two Gaussian-blurred versions of the image:
-- **sigma_small**: Matches PSF size for optimal blob detection
+- **sigma_small**: Matches PSF size
 - **sigma_large**: Suppresses background (typically 2× sigma_small)
-- **minval**: Intensity threshold after filtering
+- **minval**: Intensity threshold after filtering. Its default of 0 keeps the local maxima of the noise
+  too, hundreds of boxes per 128 × 128 frame of background alone
 
 ### PSF-Aware Detection (Recommended)
-Specify physical PSF parameters (in microns), automatically converted to optimal filter settings:
+Specify physical PSF parameters (in microns), automatically converted to filter settings:
 - **psf_sigma**: PSF sigma in microns (e.g., 0.13 for 130nm PSF)
 - **min_photons**: Total photon threshold (automatically converted to DoG intensity threshold)
 
@@ -209,7 +210,7 @@ After clamping, keep the brightest filtered detection per corner and frame.
 *Advanced Interface (Direct Control):*
 - `sigma_small::Real` - Small Gaussian sigma in pixels (default: 1.0)
 - `sigma_large::Real` - Large Gaussian sigma in pixels (default: 2.0)
-- `minval::Real` - DoG intensity threshold (default: 0.0)
+- `minval::Real` - DoG intensity threshold, in the image's units (default: 0.0, which keeps noise maxima)
 
 *Other Parameters:*
 - `boxsize::Int` - ROI size in pixels, odd or even (default: 7)
@@ -232,8 +233,9 @@ After clamping, keep the brightest filtered detection per corner and frame.
 - `data` - ROI stack (boxsize × boxsize × n_rois)
 - `x_corners` - Vector of x (column) corner positions
 - `y_corners` - Vector of y (row) corner positions
-- `frame_indices` - Vector of frame indices for each ROI
-- `camera` - Camera object (provided or default IdealCamera)
+- `frame_indices` - Vector of frame indices for each ROI: position in the stack given, from 1
+- `camera` - The camera given; without one, an IdealCamera with 1 μm pixels (positions in pixels, no
+  offset, gain or read noise for a fit)
 - `roi_size` - Size of each ROI (square)
 
 `BoxesInfo` with fields:
@@ -360,10 +362,10 @@ camera = SCMOSCamera(256, 256, 0.1f0, readnoise_map)
 
 # Config-based
 config = BoxerConfig(sigma_small=1.5, sigma_large=3.0, minval=10.0, boxsize=9, overlap=1.5)
-(roi_batch, info) = getboxes(imagestack, nothing, config)
+(roi_batch, info) = getboxes(imagestack, camera, config)
 
 # OR kwargs-based
-(roi_batch, info) = getboxes(imagestack;
+(roi_batch, info) = getboxes(imagestack, camera;
     sigma_small = 1.5,   # Custom filter sigma (pixels)
     sigma_large = 3.0,
     minval = 10.0,       # Direct intensity threshold
@@ -449,7 +451,8 @@ minval = min_photons * effective_gain * (sum(Ks .* P_small) - sum(Kl .* P_large)
 
 The standard kernels come from `dog_kernel_pair`, with common odd size at least
 `ceil(4 * sigma_large)`. The sCMOS reference uses uniform variance and its actual
-windows, each with half-width `ceil(3 * sigma)`. Pixel integrals use numerical
+windows, each with half-width `ceil(3 * sigma)`. A width above a whole number by at most 1e-4 of its
+size counts as that number, so the camera's rounding does not decide the size. Pixel integrals use numerical
 quadrature accurate to 1e-4 relative; no empirical DoG factor is used.
 At PSF sigma 1.35 pixels, the response is about 0.547 (standard) or 0.581 (sCMOS)
 times `N / (2π * (sqrt(2) * 1.35)^2)`. A noise-free spot of `min_photons` photons
@@ -494,7 +497,7 @@ The weights use the read noise only, not the shot noise of background and signal
   one-dimensional passes, so the time grows with the window's width, not its area
 - **Typical Speedup**: A warmed-up 256×256×10 GPU call takes about 0.75 ms in 0.4.0,
   down from about 57 ms in 0.3.4 on the RTX 4090 (medians of 0.73–0.84 ms across
-  CUDA.jl 6.4.2 and 6.5.0). It won from one frame at every size tested (128,
+  CUDA.jl 6.4.2 and 6.5.0). In 0.4.0 the GPU won from one frame at every size tested (128,
   256 and 512 px), with either camera path and either one or 32 CPU threads on the
   AMD Ryzen 9 5950X. On 500 frames at 256×256, GPU throughput is 13,805 images/s with
   an IdealCamera and 10,643 with an SCMOSCamera, versus 876 and 76 with 32 CPU threads

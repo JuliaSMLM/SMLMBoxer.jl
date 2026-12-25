@@ -5,7 +5,7 @@ Demonstrates variance-weighted detection with sCMOS camera:
 1. Create sCMOS camera with spatially-varying noise
 2. Generate realistic sCMOS images with SMLMSim
 3. Detect with variance weighting, on the CPU and the GPU
-4. Count the boxes in the low-noise and the high-noise half
+4. Compare the boxes with the true positions, in the low-noise and the high-noise half
 
 Run with: julia --project=. scmos_detection.jl
 """
@@ -15,8 +15,6 @@ using SMLMBoxer
 using SMLMData
 using MicroscopePSFs
 using CUDA
-using Statistics
-using Printf
 
 println("="^80)
 println("SMLMBoxer sCMOS Variance-Weighted Detection Example")
@@ -159,41 +157,23 @@ println()
 # ============================================================================
 println("Step 5: Analyzing detection by noise region...")
 
-# Count detections in low vs high noise regions
-# Low noise: x < box_size/2, High noise: x >= box_size/2
-function count_by_region(roi_batch, box_size, pixel_size)
-    low = 0
-    high = 0
-
-    for i in 1:length(roi_batch)
-        x_corner = roi_batch.x_corners[i]
-        # Convert corner to approximate center position
-        x_center_pixel = x_corner + (roi_batch.roi_size - 1) ÷ 2
-        x_center_micron = (x_center_pixel - 0.5) * pixel_size
-
-        if x_center_micron < box_size / 2
-            low += 1
-        else
-            high += 1
-        end
-    end
-    return low, high
+# Match by position in one half of the image: an emitter is found if a box center lies within 0.2 μm.
+# Emitters closer together than that share a box, and a box counts as false only if no emitter is near.
+function match_region(roi_batch, emitters, pixel_size, in_region; radius=0.2)
+    half_box = (roi_batch.roi_size - 1) ÷ 2
+    x = (roi_batch.x_corners .+ half_box .- 0.5) .* pixel_size
+    y = (roi_batch.y_corners .+ half_box .- 0.5) .* pixel_size
+    near(k, e) = hypot(x[k] - e.x, y[k] - e.y) < radius
+    found = count(e -> in_region(e.x) && any(k -> near(k, e), eachindex(x)), emitters)
+    false_boxes = count(k -> in_region(x[k]) && !any(e -> near(k, e), emitters), eachindex(x))
+    return found, false_boxes
 end
 
-low_noise_detected, high_noise_detected = count_by_region(roi_batch, box_size, pixel_size)
-
-println("Boxes by Region (counts, true or false):")
-println("  Low-noise region (left):")
-println(@sprintf("    Expected: %d, Found: %d (%.1f%%)",
-    n_low_noise, low_noise_detected, low_noise_detected/n_low_noise*100))
-println("  High-noise region (right):")
-println(@sprintf("    Expected: %d, Found: %d (%.1f%%)",
-    n_high_noise, high_noise_detected, high_noise_detected/n_high_noise*100))
-println()
-
-println("Overall Detection:")
-println(@sprintf("  Total detected: %d / %d (%.1f%%)",
-    length(roi_batch), length(emitters), length(roi_batch)/length(emitters)*100))
+for (name, simulated, in_region) in (("Low-noise region (left)", n_low_noise, <(box_size / 2)),
+                                     ("High-noise region (right)", n_high_noise, >=(box_size / 2)))
+    found, false_boxes = match_region(roi_batch, emitters, pixel_size, in_region)
+    println("  $name: found $found of $simulated emitters, $false_boxes boxes without one")
+end
 println()
 
 # ============================================================================

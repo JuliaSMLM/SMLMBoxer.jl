@@ -11,16 +11,16 @@ Particle detection and ROI extraction for single-molecule localization microscop
 
 ```julia
 using Pkg
-Pkg.add("SMLMBoxer")
+Pkg.add(["SMLMBoxer", "SMLMData"])  # SMLMData has the camera types
 ```
 
 ## Quick Start
 
 ```julia
-using SMLMBoxer
+using SMLMBoxer, SMLMData
 
-# Input: image stack + camera from your acquisition pipeline
-# camera = IdealCamera(1:256, 1:256, 0.1f0)  # from SMLMData.jl
+# Input: image stack (rows, columns, frames) and its camera
+camera = IdealCamera(1:256, 1:256, 0.1f0)  # 256×256 pixels of 0.1 μm
 
 # Detect: returns (ROIBatch, BoxesInfo)
 roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
@@ -34,7 +34,7 @@ roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
 roi_batch.data           # 11×11×n_rois array of image patches
 roi_batch.x_corners      # x (column) corner positions
 roi_batch.y_corners      # y (row) corner positions
-roi_batch.frame_indices  # source frame for each ROI
+roi_batch.frame_indices  # frame of each ROI: position in the stack given, from 1
 ```
 
 For complete SMLM workflows (detection + fitting + rendering), see [SMLMAnalysis.jl](https://github.com/JuliaSMLM/SMLMAnalysis.jl).
@@ -141,9 +141,12 @@ roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
 roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
     sigma_small  = 1.3,     # small Gaussian σ in pixels
     sigma_large  = 2.6,     # large Gaussian σ in pixels
-    minval       = 10.0,    # DoG intensity threshold
+    minval       = 10.0,    # DoG intensity threshold, in the image's units
 ))
 ```
+
+Always give `minval` with this interface: its default of 0 keeps the local maxima of the noise too,
+hundreds of boxes per 128×128 frame of background alone.
 
 A kwargs interface is also available for one-off calls: `getboxes(imagestack, camera; psf_sigma=0.13, min_photons=500.0)`.
 
@@ -172,8 +175,8 @@ give slightly different boxes.
 | `data` | ROI stack (boxsize × boxsize × n_rois) |
 | `x_corners` | x (column) corner positions |
 | `y_corners` | y (row) corner positions |
-| `frame_indices` | source frame for each ROI |
-| `camera` | camera object for coordinate tracking |
+| `frame_indices` | frame of each ROI: position in the stack given, from 1 |
+| `camera` | the camera given, or an `IdealCamera` with 1 μm pixels if none was |
 | `roi_size` | size of each ROI (square) |
 
 **BoxesInfo** fields:

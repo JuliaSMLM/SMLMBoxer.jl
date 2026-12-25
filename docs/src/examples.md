@@ -46,10 +46,19 @@ imagestack, _ = gen_images(smld, psf; poisson_noise=true, bg=10.0)
     boxsize = 11,          # ROI size
     backend = :cpu)        # Use :auto for GPU acceleration
 
-# Check results
-println("Ground truth: $(length(emitters)) emitters")
-println("Detected: $(length(roi_batch)) ROIs")
-println("Detection rate: $(length(roi_batch)/length(emitters)*100)%")
+# Check results by position. The number of boxes alone hides errors: 90 emitters found and 10 false
+# boxes also make 100 boxes. The emitters here are 2 μm apart, so a box belongs to one at most.
+function match_boxes(roi_batch, emitters, pixel_size; radius=0.2)
+    half_box = (roi_batch.roi_size - 1) ÷ 2
+    x = (roi_batch.x_corners .+ half_box .- 0.5) .* pixel_size
+    y = (roi_batch.y_corners .+ half_box .- 0.5) .* pixel_size
+    found = count(e -> any(hypot.(x .- e.x, y .- e.y) .< radius), emitters)
+    false_boxes = count(k -> !any(e -> hypot(x[k] - e.x, y[k] - e.y) < radius, emitters), eachindex(x))
+    return found, false_boxes
+end
+
+(found, false_boxes) = match_boxes(roi_batch, emitters, pixel_size)
+println("Found $found of $(length(emitters)) emitters, $false_boxes boxes without one")
 ```
 
 ### Accessing Detection Results
@@ -133,24 +142,12 @@ imagestack, _ = gen_images(smld_scmos, psf; camera_noise=true, bg=10.0)
     boxsize = 11,
     backend = :auto)  # GPU with CPU fallback
 
-# Analyze detection uniformity across noise regions
-function count_by_noise_region(batch, n_pixels, split_col)
-    low_noise = 0
-    high_noise = 0
-    for i in 1:length(batch)
-        center = batch.x_corners[i] + (batch.roi_size - 1) ÷ 2
-        if center <= split_col
-            low_noise += 1
-        else
-            high_noise += 1
-        end
-    end
-    return low_noise, high_noise
-end
-
-low, high = count_by_noise_region(roi_batch, n_pixels, n_pixels÷2)
-println("Low-noise region detections: $low")
-println("High-noise region detections: $high")
+# Emitters found in the low-noise and the high-noise half (`match_boxes` is in the basic example)
+middle = n_pixels / 2 * pixel_size
+low, high = filter(e -> e.x < middle, emitters), filter(e -> e.x >= middle, emitters)
+println("Low-noise half: found $(match_boxes(roi_batch, low, pixel_size)[1]) of $(length(low)) emitters")
+println("High-noise half: found $(match_boxes(roi_batch, high, pixel_size)[1]) of $(length(high)) emitters")
+println("Boxes without an emitter: $(match_boxes(roi_batch, emitters, pixel_size)[2])")
 ```
 
 ## Advanced Interface: Direct Parameter Control
@@ -159,9 +156,13 @@ For expert users who want precise control over filter parameters.
 
 ### Custom DoG Parameters
 
+Pass the camera here too. Without one, the boxes carry an `IdealCamera` with pixels of 1 μm:
+positions come out in pixels, and a fit that reads the camera from the boxes has no offset, gain or
+read noise.
+
 ```julia
 # Direct control over DoG filter sigmas and threshold
-(roi_batch, info) = getboxes(imagestack;
+(roi_batch, info) = getboxes(imagestack, camera;
     sigma_small = 1.5,  # Small Gaussian sigma (pixels)
     sigma_large = 3.0,  # Large Gaussian sigma (pixels)
     minval = 5.0,       # DoG threshold, in the image's units (ADU here)
@@ -175,12 +176,9 @@ For expert users who want precise control over filter parameters.
 ### Parameter Tuning Workflow
 
 ```julia
-# Compare filter widths on simulated data, where the true positions (`emitters`) are known.
-# The number of boxes alone is no guide: at one `minval`, a narrower filter gives more boxes, of
-# noise as well.
-half_box = 3  # (boxsize - 1) ÷ 2 for the default boxsize of 7
-pixel_size = 0.1
-
+# Compare filter widths on simulated data, where the true positions (`emitters`) are known, with
+# `match_boxes` from the first example. The number of boxes alone is no guide: at one `minval`, a
+# narrower filter gives more boxes, of noise as well.
 for sigma in [1.0, 1.3, 1.5, 2.0]
     (tuned, _) = getboxes(imagestack, camera;
         sigma_small = sigma,
@@ -188,14 +186,8 @@ for sigma in [1.0, 1.3, 1.5, 2.0]
         minval = 5.0,
         backend = :cpu)
 
-    x = (tuned.x_corners .+ half_box .- 0.5) .* pixel_size
-    y = (tuned.y_corners .+ half_box .- 0.5) .* pixel_size
-    has_box(e) = any(hypot.(x .- e.x, y .- e.y) .< 0.2)
-    has_emitter(k) = any(e -> hypot(x[k] - e.x, y[k] - e.y) < 0.2, emitters)
-
-    found = count(has_box, emitters)
-    false_boxes = count(!has_emitter, 1:length(tuned))
-    println("sigma $sigma: found $found of $(length(emitters)) emitters, $false_boxes boxes without one")
+    n_found, n_false = match_boxes(tuned, emitters, pixel_size)
+    println("sigma $sigma: found $n_found of $(length(emitters)) emitters, $n_false boxes without one")
 end
 ```
 
@@ -205,8 +197,7 @@ Use GPU acceleration for processing large datasets. See [GPU Support](@ref) on H
 for supported hardware.
 
 To use `using CUDA` in your own code, run `Pkg.add("CUDA")` in your environment;
-SMLMBoxer's dependency does not expose it there. `getboxes` itself needs nothing
-beyond `Pkg.add("SMLMBoxer")`.
+SMLMBoxer's dependency does not expose it there. `getboxes` itself does not need it.
 
 ### Basic GPU Usage
 
@@ -239,7 +230,7 @@ end
 
 After warmup, a 256×256×10 GPU call takes about 0.75 ms on the RTX 4090 in 0.4.0,
 down from about 57 ms in 0.3.4 (medians of 0.73–0.84 ms across CUDA.jl 6.4.2 and
-6.5.0). It won from one frame at every size tested (128, 256 and 512 px), with
+6.5.0). In 0.4.0 the GPU won from one frame at every size tested (128, 256 and 512 px), with
 either camera path and either one or 32 CPU threads on the AMD Ryzen 9 5950X.
 
 GPU arrays are freed as soon as each batch is done, and the release after a successful
@@ -270,9 +261,15 @@ println("Total detections: $(length(roi_large))")
 ```julia
 # ROIBatch integrates directly with SMLMData fitting pipelines
 
-# Example: Filter ROIs by intensity before fitting
-min_intensity = 100.0
-keep = [i for i in 1:length(roi_batch) if sum(roi_batch[i].data) > min_intensity]
+# Example: Filter ROIs by intensity before fitting. The boxes hold the image as given (ADU here), so
+# every pixel also has the camera's offset and the background: take off the mean of the box's
+# outermost pixels first
+using Statistics
+min_intensity = 200.0  # ADU
+n = roi_batch.roi_size
+border = [r in (1, n) || c in (1, n) for r in 1:n, c in 1:n]
+intensity(roi) = sum(roi.data .- mean(roi.data[border]))
+keep = [i for i in 1:length(roi_batch) if intensity(roi_batch[i]) > min_intensity]
 
 println("Kept $(length(keep))/$(length(roi_batch)) ROIs")
 
@@ -314,20 +311,20 @@ println("First detection center: ($(x_microns[1]), $(y_microns[1])) μm")
 # Detect particles in each frame of time series
 n_frames = size(imagestack, 3)
 
-# getboxes processes entire stack and tracks frame indices
+# getboxes processes entire stack and tracks frame indices: positions in the stack given, from 1
 (roi_batch, info) = getboxes(imagestack, camera;
     psf_sigma = 0.13,
     min_photons = 500.0,
     boxsize = 11)
 
-# Group detections by frame
-detections_per_frame = Dict(f => count(==(f), roi_batch.frame_indices)
-                            for f in unique(roi_batch.frame_indices))
+# Count detections in every frame, those without any included (they count in an average)
+detections_per_frame = [count(==(f), roi_batch.frame_indices) for f in 1:n_frames]
 
 println("Frame-by-frame detection counts:")
-for frame in sort(collect(keys(detections_per_frame)))
-    println("  Frame $frame: $(detections_per_frame[frame]) detections")
+for (frame, n) in enumerate(detections_per_frame)
+    println("  Frame $frame: $n detections")
 end
+println("Average: $(length(roi_batch) / n_frames) detections per frame")
 ```
 
 ### Quality Filtering
