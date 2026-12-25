@@ -89,6 +89,20 @@ boxes(roi) = sort(collect(zip(Int.(roi.y_corners), Int.(roi.x_corners), Int.(roi
         @test all(isfinite, 1 ./ SMLMBoxer.get_weighting_variance(scmos(0.1, map1), (n, n)))
     end
 
+    @testset "min_photons counts photons before the quantum efficiency" begin
+        # One noise-free spot of 500 photoelectrons on a background of 5, centered on a pixel, in counts.
+        n, sigma = 33, 1.3
+        spot = [500 / (2pi * sigma^2) * exp(-((r - 17)^2 + (c - 17)^2) / (2sigma^2)) for r in 1:n, c in 1:n]
+        counts = Float32.((spot .+ 5) ./ 0.5 .+ 100)
+        for qe in (1.0, 0.8, 0.5)
+            camera = SCMOSCamera(n, n, 0.1, 1.5; offset=100.0, gain=0.5, qe)
+            nboxes(electrons) = length(first(getboxes(counts, camera; psf_sigma=0.13,
+                min_photons=electrons / qe, boxsize=9, backend=:cpu)))
+            @test nboxes(450) == 1
+            @test nboxes(550) == 0
+        end
+    end
+
     @testset "a GPU batch stays below 2^31 pixels" begin
         @test SMLMBoxer.gpu_batch_cap(10_000, 512^2) == 8191
         @test SMLMBoxer.gpu_batch_cap(8191, 512^2) == 8191

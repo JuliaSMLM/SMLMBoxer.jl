@@ -164,6 +164,11 @@ See [`BoxerConfig`](@ref) for subpixel-position effects. The sCMOS reference use
 uniform variance and its own Gaussian windows; its threshold can differ slightly
 from the standard path. Noise and varying calibration affect real detections.
 
+With an `SCMOSCamera`, `min_photons` counts photons before the quantum efficiency, while a
+GaussMLE fit of the boxes reports photoelectrons, in a field also called `photons`. To put the
+threshold at `N` photoelectrons, give `min_photons = N / qe`; with a QE map use its median, and
+the threshold in photoelectrons then follows the local QE.
+
 ## Advanced Interface
 
 Expert users can directly control filter parameters:

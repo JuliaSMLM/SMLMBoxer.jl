@@ -121,6 +121,11 @@ on a pixel with twice the read noise of its neighbors needs 1.08 times `min_phot
 of 1.3 pixels, and 1.15 times at 1 pixel. Boxes are still cut from the ADU image. The direct
 interface filters the image as given, and `minval` stays in its units.
 
+With an `SCMOSCamera`, `min_photons` counts photons before the quantum efficiency, while a
+GaussMLE fit of the boxes reports photoelectrons, in a field also called `photons`. To put the
+threshold at `N` photoelectrons, give `min_photons = N / qe`; with a QE map use its median, and
+the threshold in photoelectrons then follows the local QE.
+
 **PSF-aware (recommended)** — physical units, automatic filter configuration:
 
 ```julia

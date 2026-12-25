@@ -42,6 +42,10 @@ Use either PSF-aware interface (psf_sigma + min_photons) or advanced interface
   PSF sigma of 1.35 pixels (0.135 µm on 0.1 µm pixels), 1.2× at 1 pixel and
   1.5× at 0.7 pixel. Within a few pixels of the image border, a spot centered on a pixel needs
   0.9 to 1.25 times this count at 1.3 pixels.
+  With an `SCMOSCamera`, `min_photons` counts photons before the quantum efficiency, while a
+  GaussMLE fit of the boxes reports photoelectrons, in a field also called `photons`. To put the
+  threshold at `N` photoelectrons, give `min_photons = N / qe`; with a QE map use its median, and
+  the threshold in photoelectrons then follows the local QE.
 
 ## Advanced Interface (Direct Control)
 Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be finite.

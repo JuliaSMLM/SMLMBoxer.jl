@@ -33,6 +33,10 @@ ROI batch with location tracking and processing metadata.
   uses effective gain 1. ROI data is still cut from the supplied ADU image.
   A noise-free, pixel-integrated Gaussian centered on a pixel just reaches the
   threshold at this photon count. See `BoxerConfig` for subpixel-position effects.
+  With an `SCMOSCamera`, `min_photons` counts photons before the quantum efficiency, while a
+  GaussMLE fit of the boxes reports photoelectrons, in a field also called `photons`. To put the
+  threshold at `N` photoelectrons, give `min_photons = N / qe`; with a QE map use its median, and
+  the threshold in photoelectrons then follows the local QE.
 
 ## Advanced Interface (Direct Control)
 For expert users who want direct control over filter parameters:

@@ -110,6 +110,11 @@ from the caller's ADU image and retain the supplied camera and coordinate conven
 The direct interface (`sigma_small`, `sigma_large`, `minval`) filters the image as
 given with `(readnoise / gain)^2` in ADU²; `minval` stays in those image units.
 
+With an `SCMOSCamera`, `min_photons` counts photons before the quantum efficiency, while a
+GaussMLE fit of the boxes reports photoelectrons, in a field also called `photons`. To put the
+threshold at `N` photoelectrons, give `min_photons = N / qe`; with a QE map use its median, and
+the threshold in photoelectrons then follows the local QE.
+
 
 Use the `BoxerConfig` keyword constructor. It converts values to field types before
 validation, including `boxsize=9.0` and `Int32` numeric fields. `min_photons` defaults to `nothing` and
