@@ -132,7 +132,8 @@ function count_by_noise_region(batch, n_pixels, split_col)
     low_noise = 0
     high_noise = 0
     for i in 1:length(batch)
-        if batch.x_corners[i] < split_col
+        center = batch.x_corners[i] + (batch.roi_size - 1) ÷ 2
+        if center <= split_col
             low_noise += 1
         else
             high_noise += 1
@@ -168,24 +169,28 @@ For expert users who want precise control over filter parameters.
 ### Parameter Tuning Workflow
 
 ```julia
-# Test different sigma values to find optimal detection
-sigma_values = [1.0, 1.3, 1.5, 2.0]
-results = []
+# Compare filter widths on simulated data, where the true positions (`emitters`) are known.
+# The number of boxes alone is no guide: at one `minval`, a narrower filter gives more boxes, of
+# noise as well.
+half_box = 3  # (boxsize - 1) ÷ 2 for the default boxsize of 7
+pixel_size = 0.1
 
-for sigma in sigma_values
-    (roi_batch, info) = getboxes(imagestack, camera;
+for sigma in [1.0, 1.3, 1.5, 2.0]
+    (tuned, _) = getboxes(imagestack, camera;
         sigma_small = sigma,
         sigma_large = 2.0 * sigma,
-        minval = 10.0,
+        minval = 5.0,
         backend = :cpu)
 
-    push!(results, (sigma=sigma, n_detected=length(roi_batch)))
-end
+    x = (tuned.x_corners .+ half_box .- 0.5) .* pixel_size
+    y = (tuned.y_corners .+ half_box .- 0.5) .* pixel_size
+    has_box(e) = any(hypot.(x .- e.x, y .- e.y) .< 0.2)
+    has_emitter(k) = any(e -> hypot(x[k] - e.x, y[k] - e.y) < 0.2, emitters)
 
-# Find optimal sigma
-best = argmax(r -> r.n_detected, results)
-println("Optimal sigma: $(best.sigma)")
-println("Detections: $(best.n_detected)")
+    found = count(has_box, emitters)
+    false_boxes = count(!has_emitter, 1:length(tuned))
+    println("sigma $sigma: found $found of $(length(emitters)) emitters, $false_boxes boxes without one")
+end
 ```
 
 ## GPU Acceleration
@@ -269,7 +274,7 @@ println("Kept $(length(keep))/$(length(roi_batch)) ROIs")
 for roi in (roi_batch[i] for i in keep)
     # Each roi contains:
     # - roi.data: Image patch
-    # - roi.corner: Position in camera coordinates
+    # - roi.corner: First column and row of the box in the image (pixels, from 1)
     # - roi.frame_idx: Frame number
     # Ready for localization fitting (e.g., GaussMLE.jl)
 end
@@ -277,22 +282,20 @@ end
 
 ### Extracting ROI Centers
 
-A box at the image border is shifted inward (`fillbox!`), so its centre pixel is not the
-detected maximum.
+A box at the image border is shifted inward, so its center pixel is not the detected maximum.
 
 ```julia
-# Convert corner positions to approximate centers
-roi_size = roi_batch.roi_size
-center_offset = roi_size ÷ 2
+# Corners are pixel numbers in the image, from 1. The detected pixel of a box away from the border:
+center_offset = (roi_batch.roi_size - 1) ÷ 2
 
 x_centers = roi_batch.x_corners .+ center_offset
 y_centers = roi_batch.y_corners .+ center_offset
 
-# Convert to physical coordinates (µm): SMLMData puts pixel k's centre at
-# (k - 0.5) * pixel_size
-pixel_size = camera.pixel_edges_x[2] - camera.pixel_edges_x[1]
-x_microns = (x_centers .- 0.5) .* pixel_size
-y_microns = (y_centers .- 0.5) .* pixel_size
+# Convert to physical coordinates (µm) with the camera's own pixel centers, which also holds for a
+# cropped camera, whose first edge is not 0 (MicroscopePSFs exports the same name)
+pixel_centers_x, pixel_centers_y = SMLMData.get_pixel_centers(camera)
+x_microns = pixel_centers_x[x_centers]
+y_microns = pixel_centers_y[y_centers]
 
 println("First detection center: ($(x_microns[1]), $(y_microns[1])) μm")
 ```
@@ -308,7 +311,8 @@ n_frames = size(imagestack, 3)
 # getboxes processes entire stack and tracks frame indices
 (roi_batch, info) = getboxes(imagestack, camera;
     psf_sigma = 0.13,
-    min_photons = 500.0)
+    min_photons = 500.0,
+    boxsize = 11)
 
 # Group detections by frame
 detections_per_frame = Dict(f => count(==(f), roi_batch.frame_indices)
@@ -327,17 +331,17 @@ end
 using Statistics
 function filter_by_quality(roi_batch; min_snr=3.0)
     keep_indices = Int[]
+    n = roi_batch.roi_size
+    border = [r in (1, n) || c in (1, n) for r in 1:n, c in 1:n]
 
     for i in 1:length(roi_batch)
-        roi = roi_batch[i]
+        data = roi_batch[i].data
 
-        # Calculate simple SNR estimate
-        sorted_pixels = sort(vec(roi.data))
-        signal = maximum(sorted_pixels)
-        bg_estimate = median(sorted_pixels[1:length(sorted_pixels)÷4])
-        noise_estimate = std(sorted_pixels[1:length(sorted_pixels)÷4])
-
-        snr = (signal - bg_estimate) / noise_estimate
+        # Simple peak SNR: background and noise from the box's outermost pixels. The box must be
+        # wide enough (11 pixels for a PSF sigma of 1.3) that the spot does not reach them
+        bg_estimate = median(data[border])
+        noise_estimate = std(data[border])
+        snr = (maximum(data) - bg_estimate) / noise_estimate
 
         if snr >= min_snr
             push!(keep_indices, i)

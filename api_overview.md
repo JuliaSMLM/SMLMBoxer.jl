@@ -193,7 +193,9 @@ After clamping, keep the brightest filtered detection per corner and frame.
 **Kwargs (kwargs-based convention):**
 
 *PSF-Aware Interface (Recommended):*
-- `psf_sigma::Real` - PSF sigma in microns (requires camera for pixel size conversion)
+- `psf_sigma::Real` - PSF sigma in microns, the unit of the camera's pixel edges (requires camera
+  for pixel size conversion). Outside 0.09 to 100 pixels, most likely a unit mix-up: `ArgumentError`;
+  below 0.3 pixel a warning
 - `min_photons::Union{Real,Nothing}` - Photon threshold (default: nothing; 500.0 with psf_sigma). A noise-free,
   pixel-integrated Gaussian centered on a pixel just reaches the threshold at this
   count. See `BoxerConfig` for subpixel-position effects.
@@ -416,8 +418,8 @@ These functions are documented but not part of the public API. Use at your own r
 ### Detection Pipeline
 1. **Filtering**: Apply DoG filter (standard or variance-weighted based on camera type)
 2. **Local Maxima**: Find peaks above threshold using max pooling
-3. **Overlap Removal**: Maxima sharing a max-pool window have equal intensities;
-   the earlier detection is kept
+3. **Overlap Removal**: Of two equal maxima less than `cld(k, 2)` pixels apart along both
+   axes, the earlier detection is kept
 4. **Box Extraction**: Clamp corners and retain one box per corner and frame,
    keeping the brightest filtered detection
 5. **ROIBatch Construction**: Package results with camera calibration
@@ -461,7 +463,7 @@ varsum = sum(gaussian_weight / variance[ii,jj])
 output[i,j] = weightsum / varsum
 ```
 
-Implements optimal inverse variance weighting for spatially-varying noise.
+The weights use the read noise only, not the shot noise of background and signal.
 
 ## Performance Notes
 

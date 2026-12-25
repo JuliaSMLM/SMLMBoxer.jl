@@ -33,7 +33,18 @@ end
             mapped && (value[17, 17] = bad)
             kw = merge((gain=1., qe=1.), NamedTuple{(field,)}((value,)))
             readnoise = get(kw, :readnoise, 1.)
-            cam = SCMOSCamera(33, 33, 0.1, readnoise; gain=kw.gain, qe=kw.qe)
+            # SMLMCore from 0.1.3 refuses a QE outside 0 to 1 itself; getboxes refuses the rest.
+            cam = try
+                SCMOSCamera(33, 33, 0.1, readnoise; gain=kw.gain, qe=kw.qe)
+            catch e
+                e
+            end
+            if cam isa Exception
+                @test cam isa Union{ArgumentError,DomainError}
+                @test field === :qe
+                @test bad != 0  # still a camera, so that getboxes' own check is reached
+                continue
+            end
             affected = mapped ? 1 : 33 * 33
             for psf_sigma in (nothing, 0.13)
                 argument_message(() -> getboxes(image, cam; psf_sigma, backend=:cpu),

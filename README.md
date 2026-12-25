@@ -30,7 +30,7 @@ roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
     backend      = :auto,   # :cpu, :gpu, or :auto (GPU w/ CPU fallback)
 ))
 
-# Output: ROI patches with camera coordinates
+# Output: ROI patches and where they were cut from the image (pixels, from 1)
 roi_batch.data           # 11×11×n_rois array of image patches
 roi_batch.x_corners      # x (column) corner positions
 roi_batch.y_corners      # y (row) corner positions
@@ -86,7 +86,7 @@ GPU scheduling uses NVML polling to avoid OOM during device discovery in multi-p
 | Standard DoG | `IdealCamera` | NNlib on CPU, KernelAbstractions kernel on GPU | Uniform noise, simulated data |
 | Variance-weighted DoG | `SCMOSCamera` | Inverse-variance weighting via KernelAbstractions | Spatially-varying readnoise |
 
-Variance weighting is automatic when an `SCMOSCamera` is provided — low-noise pixels get high weight, high-noise pixels get reduced influence.
+Variance weighting is automatic when an `SCMOSCamera` is provided — low-noise pixels get high weight, high-noise pixels get reduced influence. The weights use the read noise only, not the shot noise.
 PSF-aware detection converts ADU to photons per pixel and uses `(readnoise / qe)^2`
 in photons². Direct detection retains `(readnoise / gain)^2` in ADU².
 SMLMData's gain is in e⁻/ADU; calibration can be scalar or mapped.
@@ -100,7 +100,12 @@ field or pixels at fault:
   free of NaN and Inf (integer images skip that scan). A stack of zero frames returns an empty
   `ROIBatch`.
 - An `SCMOSCamera` needs finite, positive `readnoise`, `gain` and `qe`, scalar or per pixel.
-  For a noise-free readout, use an `IdealCamera` with the image in photons.
+  For a noise-free readout, use an `IdealCamera` with the image in photons. In a read-noise map, a
+  large value (1e4 to 1e6 e⁻) makes the filter nearly ignore a bad pixel or a small cluster; a very small
+  one gives it nearly all the weight and hides the spots around it. A bad region as wide as the
+  filter (about 7 times the PSF sigma) can still give boxes: drop those after the call.
+- `psf_sigma` must be in the unit of the camera's pixel edges. A PSF below 0.09 or above 100 pixels
+  raises, and one below 0.3 pixel warns.
 - `min_photons` needs `psf_sigma` (with `psf_sigma` alone, 500 is used), and `psf_sigma` needs a
   camera with square pixels of one size. Other cameras use `sigma_small`/`sigma_large` in pixels.
 - Parameters: `0 < sigma_small < sigma_large`, positive `psf_sigma` and `min_photons`, finite
@@ -109,9 +114,12 @@ field or pixels at fault:
 
 With an `SCMOSCamera`, the PSF-aware path detects in photons per pixel,
 `(adu - offset) * gain / qe`, so `min_photons` means the same number of photons at every pixel
-of an offset, gain or QE map (0.4.0 filtered the raw counts and converted the threshold with the
-mean gain and QE, so such cameras now get somewhat different boxes; see the CHANGELOG). Boxes are still cut from the ADU image. The direct interface
-filters the image as given, and `minval` stays in its units.
+of an offset or gain map (0.4.0 filtered the raw counts and converted the threshold with the
+mean gain and QE, so such cameras now get somewhat different boxes; see the CHANGELOG). A read-noise
+or QE map also changes the weights, and with them the threshold of a single spot: a spot centered
+on a pixel with twice the read noise of its neighbors needs 1.08 times `min_photons` at a PSF sigma
+of 1.3 pixels, and 1.15 times at 1 pixel. Boxes are still cut from the ADU image. The direct
+interface filters the image as given, and `minval` stays in its units.
 
 **PSF-aware (recommended)** — physical units, automatic filter configuration:
 
@@ -143,8 +151,10 @@ which real spots pass it.
 
 `overlap` sets the local-maximum window `k = max(3, floor(Int, boxsize - overlap))`.
 Detections are at least `cld(k, 2)` pixels apart along either axis; raising `overlap`
-allows closer neighbors. Detections sharing a window have equal intensities;
-the earlier detection is kept.
+allows closer neighbors. Of two equal maxima closer than that along both axes, the earlier
+detection is kept.
+An even `k` reaches one pixel farther right and down than left and up, so a mirrored image can
+give slightly different boxes.
 
 ## Output Format
 

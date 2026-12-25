@@ -222,7 +222,7 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
 
     # Photon detection uses (readnoise / qe)^2; direct parameters retain ADU².
     # Convert to match imagestack element type to avoid type mismatch
-    variance_map = convert(Matrix{eltype(imagestack)}, get_variance_map(
+    variance_map = convert(Matrix{eltype(imagestack)}, get_weighting_variance(
         args.camera, (nrows, ncols); photons=args.detect_in_photons))
 
     input_gpu = variance_gpu = filtered_small = filtered_large = nothing

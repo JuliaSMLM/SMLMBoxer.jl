@@ -14,14 +14,18 @@ ROI batch with location tracking and processing metadata.
   images on a GPU, and other element types, are first copied to a host Float32 array.
 - `camera::Union{AbstractCamera,Nothing}`: Optional camera object (IdealCamera or SCMOSCamera) from SMLMData.
   If not provided, an IdealCamera of the image's size with 1 um pixels is created
-  (coordinates in um equal pixels).
+  (coordinates in um equal pixels). `psf_sigma` needs a camera given here.
   The image's (rows, columns) must match the camera's pixel edges, otherwise raises
   `DimensionMismatch`. Crop the camera together with the image.
 
 ## Primary Interface (Recommended - PSF-Aware)
-- `psf_sigma::Real`: PSF sigma in microns (physical units, e.g., 0.13 for 130nm PSF).
+- `psf_sigma::Real`: PSF sigma in microns (physical units, e.g., 0.13 for 130nm PSF), the unit
+  of the camera's pixel edges.
   Automatically converted to pixels using camera pixel size and sets optimal DoG filter parameters.
-  Must be finite and > 0. **Requires a camera with uniform square pixels**
+  Must be finite and > 0, and between 0.09 and 100 pixels: a value outside raises
+  `ArgumentError`, as `psf_sigma` and the camera are most likely in different units. Below 0.3
+  pixel a warning gives the width in pixels.
+  **Requires a camera with uniform square pixels**
   (relative tolerance 1e-4); otherwise use sigma_small/sigma_large in pixels.
 - `min_photons::Union{Real,Nothing}`: Positive finite minimum total photons. Defaults to
   `nothing`; requires `psf_sigma`. With `psf_sigma`, omission uses 500.0.
@@ -77,8 +81,8 @@ Tuple of `(ROIBatch, BoxesInfo)`:
 
 `ROIBatch` with the following fields:
 - `data`: ROI stack (boxsize × boxsize × n_rois) containing image patches
-- `x_corners`: Vector of x (column) corner positions in camera coordinates
-- `y_corners`: Vector of y (row) corner positions in camera coordinates
+- `x_corners`: Vector of each box's first column in the image (pixels, from 1)
+- `y_corners`: Vector of each box's first row in the image (pixels, from 1)
 - `frame_indices`: Vector of frame indices for each ROI
 - `camera`: Provided camera, or an IdealCamera of the image's size with 1 um pixels
   (coordinates in um equal pixels)
@@ -133,7 +137,7 @@ For direct parameters, variance = (readnoise / gain)² in ADU²
 - Low-noise pixels receive high weight (strong influence on detection)
 - High-noise pixels receive low weight (reduced influence, avoiding false positives)
 
-This significantly improves detection sensitivity in sCMOS data with spatially-varying noise.
+The weights use the read noise only, not the shot noise of background and signal.
 
 **GPU Acceleration:** Variance-weighted filtering uses KernelAbstractions.jl for device-agnostic
 computation. The same kernel code runs on both CPU and GPU, automatically selected based on `backend`.
@@ -146,8 +150,10 @@ The convolution runs as a KernelAbstractions kernel on the GPU, or via NNlib on 
 depending on `backend`. At image edges, each Gaussian is normalized by its in-bounds
 weights, as in the sCMOS path. Interior pixels retain the original convolution values.
 
-After filtering, local maxima above `minval` are identified. Maxima sharing a
-max-pool window have equal intensities; keep the earlier detection.
+After filtering, local maxima above `minval` are identified. Of two equal maxima
+less than ⌈k/2⌉ pixels apart along both axes, the earlier detection is kept. The window covers k pixels per axis (see `overlap`); an
+even k reaches one pixel farther right and down than left and up, so a mirrored image can give
+slightly different boxes.
 Boxes use `clamp(center - (boxsize - 1) ÷ 2, 1, image_size - boxsize + 1)` on each axis.
 After clamping, only the brightest filtered detection per corner and frame is kept.
 
@@ -367,6 +373,18 @@ function frames_per_batch(nframes, memory_per_frame, max_free_mem, max_batch_fra
 end
 
 """
+    gpu_batch_cap(nframes, frame_pixels) -> Int
+
+Most frames in one GPU batch, whatever the free memory: the batch must have fewer than 2^31
+pixels. CUDA.jl before 6.5 numbers them with an Int32 in `findall`, which finds the detections,
+so later pixels were missed and memory outside the batch was read. It numbers whole blocks of up
+to 1024 threads, the last one past the batch's end. A GPU with more than about 52 GB free can
+hold such a batch. One frame is always tried, even one of more pixels.
+"""
+gpu_batch_cap(nframes, frame_pixels) =
+  min(nframes, max(1, (typemax(Int32) - 1024) ÷ frame_pixels))
+
+"""
     _process_with_batching(imagestack, args, kernelsize, max_free_mem; use_gpu,
                            max_batch_frames=size(imagestack, 4), batch_cleanup=nothing)
 
@@ -508,7 +526,7 @@ function _getboxes_impl(args::GetBoxesArgs)
     timeout = args.backend == :auto ? args.auto_timeout : args.gpu_timeout
     deadline = time() + timeout
     gpu_fallback = false
-    batch_cap = size(imagestack, 4)
+    batch_cap = gpu_batch_cap(size(imagestack, 4), nrows * ncols)
     failed_batch_size = 1
     poll_device = true
     dev_id = -1
