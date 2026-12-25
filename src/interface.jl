@@ -143,9 +143,9 @@ For direct parameters, variance = (readnoise / gain)² in ADU²
 
 The weights use the read noise only, not the shot noise of background and signal.
 
-**GPU Acceleration:** Variance-weighted filtering uses KernelAbstractions.jl for device-agnostic
-computation. The same kernel code runs on both CPU and GPU, automatically selected based on `backend`.
-This provides GPU acceleration for sCMOS cameras (10-100x speedup on large images).
+**Speed:** On the CPU the weighted sums are done as two one-dimensional passes per frame, with the
+frames shared among Julia's threads; on the GPU in a KernelAbstractions.jl kernel. `backend` selects
+between them, and they agree to Float32 rounding.
 
 ## Standard Filtering (IdealCamera or no camera)
 

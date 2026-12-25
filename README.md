@@ -84,7 +84,7 @@ GPU scheduling uses NVML polling to avoid OOM during device discovery in multi-p
 | Mode | Camera | Filtering | Use Case |
 |------|--------|-----------|----------|
 | Standard DoG | `IdealCamera` | NNlib on CPU, KernelAbstractions kernel on GPU | Uniform noise, simulated data |
-| Variance-weighted DoG | `SCMOSCamera` | Inverse-variance weighting via KernelAbstractions | Spatially-varying readnoise |
+| Variance-weighted DoG | `SCMOSCamera` | Inverse-variance weighting: two one-dimensional passes on CPU, KernelAbstractions kernel on GPU | Spatially-varying readnoise |
 
 Variance weighting is automatic when an `SCMOSCamera` is provided — low-noise pixels get high weight, high-noise pixels get reduced influence. The weights use the read noise only, not the shot noise.
 PSF-aware detection converts ADU to photons per pixel and uses `(readnoise / qe)^2`
@@ -217,6 +217,10 @@ speed. Plain `julia` runs one thread.
 | 512×512 | 10 | 260 | 4,420 | 21 | 2,492 |
 | 512×512 | 500 | 262 | 4,317 | 19 | 2,973 |
 
+The sCMOS CPU columns, here and below, are those of 0.4.0. From 0.4.1 the sCMOS filter on the CPU
+does its window sums as two one-dimensional passes: with 8 threads of a server, 100 frames at 256×256
+take 0.15 s instead of 2.9 s, about the time of the ideal camera or less.
+
 With one CPU thread, 10 frames and the CUDA.jl 6.5.0 environment (images/s):
 
 | Image Size | Ideal CPU (1 thread) | sCMOS CPU (1 thread) |
@@ -227,7 +231,7 @@ With one CPU thread, 10 frames and the CUDA.jl 6.5.0 environment (images/s):
 
 After warmup, a 256×256×10 GPU call takes about 0.75 ms on the RTX 4090, down from
 about 57 ms in 0.3.4 (medians of 0.73–0.84 ms across CUDA.jl 6.4.2 and 6.5.0).
-The GPU wins from one frame at every size tested (128, 256 and 512 px), with either
+In 0.4.0 the GPU won from one frame at every size tested (128, 256 and 512 px), with either
 camera path and either one or 32 CPU threads on this machine.
 
 Under CUDA.jl 6.2 and later, 0.3.4 spent about 60 ms per GPU call in a full garbage
@@ -239,8 +243,8 @@ Release after a short call takes about 0.02 ms on the RTX 4090; returning
 2 GiB to the driver takes about 42 ms.
 
 Standard DoG uses NNlib on CPU and a KernelAbstractions kernel on GPU;
-variance-weighted sCMOS uses KernelAbstractions custom kernels on both. Run
-`GROUP=Long julia --project -e 'using Pkg; Pkg.test("SMLMBoxer")'` locally to benchmark
+variance-weighted sCMOS uses two one-dimensional passes on CPU and a KernelAbstractions
+kernel on GPU. Run `GROUP=Long julia --project -e 'using Pkg; Pkg.test("SMLMBoxer")'` locally to benchmark
 your hardware.
 
 ## Algorithm Reference

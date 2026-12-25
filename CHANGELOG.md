@@ -9,6 +9,10 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 ## [Unreleased]
 
 ### Fixed
+- With an `SCMOSCamera` on the CPU, the filter took nearly the whole call: it computed an exponential
+  for every pixel of a square window. It now does the same sums as two one-dimensional passes: with 8
+  threads, 100 frames of 256 x 256 take 0.15 s instead of 2.9 s. Filtered values change by rounding
+  only, and are closer to the exact sums. The GPU filter is as before.
 - A `psf_sigma` below 0.09 or above 100 pixels at the camera's pixel size raises `ArgumentError`: most
   likely the two are in different units. Micrometers with a camera in nanometers gave no boxes and
   no message, and nanometers with a camera in micrometers built a filter thousands of pixels wide,

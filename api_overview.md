@@ -34,14 +34,15 @@ When `SCMOSCamera` is provided, implements SMITE-style inverse variance weightin
   or `(readnoise / gain)^2` in ADU² for direct parameters (gain in e⁻/ADU)
 - Low-noise pixels: high weight (strong detection influence)
 - High-noise pixels: low weight (reduced false positives)
-- GPU-accelerated via KernelAbstractions.jl (device-agnostic kernels)
+- CPU: two one-dimensional passes per frame, frames shared among the threads. GPU: a
+  KernelAbstractions.jl kernel. The two agree to Float32 rounding
 
 ### GPU Acceleration and Scheduling
 - Standard DoG: NNlib on CPU, KernelAbstractions kernel on GPU. On 500 frames at
   256×256, IdealCamera GPU throughput is 13,805 images/s versus 876 with 32 CPU threads,
   measured on AMD Ryzen 9 5950X / NVIDIA RTX 4090 with SMLMBoxer 0.4.0, CUDA.jl 6.5.0
   and KernelAbstractions 0.10.4
-- Variance-weighted: KernelAbstractions custom kernels (same code for CPU/GPU)
+- Variance-weighted: two one-dimensional passes on CPU, KernelAbstractions kernel on GPU
 - Multi-GPU support: polling selects the eligible GPU with the most free memory; the caller's
   active GPU is the same after the call
 
@@ -396,7 +397,7 @@ These functions are documented but not part of the public API. Use at your own r
 - `dog_filter(imagestack, args)` - Apply DoG filter (routes to standard or variance-weighted)
 - `dog_filter_variance_weighted(imagestack, σ_small, σ_large, args)` - Variance-weighted DoG
 - `convolve(imagestack, kernel; use_gpu)` - NNlib on CPU, KernelAbstractions on GPU
-- `convolve_variance_weighted(imagestack, variance_map, σ, use_gpu)` - Variance-weighted via KA
+- `convolve_variance_weighted(imagestack, variance_map, σ, use_gpu)` - Variance-weighted: two passes on CPU, KernelAbstractions on GPU
 - `gaussian_2d(sigma, kernelsize)` - Create 2D Gaussian kernel
 - `dog_kernel(sigma_small, sigma_large)` - Create DoG kernel
 
@@ -489,11 +490,13 @@ The weights use the read noise only, not the shot noise of background and signal
   `release_gpu_memory()`. Release after a short call takes about 0.02 ms on the
   RTX 4090; returning 2 GiB to the driver takes about 42 ms.
 - **Jittered Backoff**: NVML polling uses jittered sleep intervals to avoid thundering herd when multiple processes compete for GPUs.
-- **Backend Abstraction**: KernelAbstractions enables same code for CPU/GPU variance weighting
+- **sCMOS Filter on the CPU**: The weighted sums over the square window are done as two
+  one-dimensional passes, so the time grows with the window's width, not its area
 - **Typical Speedup**: A warmed-up 256×256×10 GPU call takes about 0.75 ms in 0.4.0,
   down from about 57 ms in 0.3.4 on the RTX 4090 (medians of 0.73–0.84 ms across
-  CUDA.jl 6.4.2 and 6.5.0). The GPU wins from one frame at every size tested (128,
+  CUDA.jl 6.4.2 and 6.5.0). It won from one frame at every size tested (128,
   256 and 512 px), with either camera path and either one or 32 CPU threads on the
   AMD Ryzen 9 5950X. On 500 frames at 256×256, GPU throughput is 13,805 images/s with
-  an IdealCamera and 10,643 with an SCMOSCamera, versus 876 and 76 with 32 CPU threads,
+  an IdealCamera and 10,643 with an SCMOSCamera, versus 876 and 76 with 32 CPU threads
+  (76 is before 0.4.1, which made the sCMOS filter on the CPU many times faster),
   measured with CUDA.jl 6.5.0 and KernelAbstractions 0.10.4.

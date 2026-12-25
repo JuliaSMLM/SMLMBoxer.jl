@@ -239,7 +239,7 @@ end
 
 After warmup, a 256×256×10 GPU call takes about 0.75 ms on the RTX 4090 in 0.4.0,
 down from about 57 ms in 0.3.4 (medians of 0.73–0.84 ms across CUDA.jl 6.4.2 and
-6.5.0). The GPU wins from one frame at every size tested (128, 256 and 512 px), with
+6.5.0). It won from one frame at every size tested (128, 256 and 512 px), with
 either camera path and either one or 32 CPU threads on the AMD Ryzen 9 5950X.
 
 GPU arrays are freed as soon as each batch is done, and the release after a successful
