@@ -97,16 +97,16 @@ Inputs are checked before any filtering, and each failure raises `ArgumentError`
 field or pixels at fault:
 
 - Images are 2D or 3D `(rows, cols, frames)`, at least `boxsize` in each image dimension, and
-  free of NaN and Inf (integer images skip that scan). A stack of zero frames returns an empty
-  `ROIBatch`.
+  free of NaN and Inf outside dead pixels (integer images skip that scan). A stack of zero frames
+  returns an empty `ROIBatch`.
 - An `SCMOSCamera` needs a finite, positive `readnoise`, scalar or per pixel, and with `psf_sigma` such a `qe`.
   For a noise-free readout, use an `IdealCamera` with the image in photons.
 - Mark a dead or hot pixel of an `SCMOSCamera` with a 0 or `NaN` in the `gain` or the `qe` map. Such a pixel,
-  and one whose `offset` is not finite, gets no weight in the filter, whatever it recorded. Any
-  other `gain` or, in a map, `qe` that is not finite and positive counts as such a mark. Mark it in the gain map if GaussMLE is to
-  leave it out of a fit too, as it does from version 0.5.0 on. The number of such pixels is named once per
-  camera, and a camera without any other pixel raises. The image itself must still be free of NaN there. An
-  infinite `readnoise` in a map does the same here, but a GaussMLE fit refuses it.
+  and one whose `offset` or `readnoise` is not finite, gets no weight in the filter, whatever the image
+  holds there, NaN and Inf included. Any other `gain` or, in a map, `qe` that is not finite and positive
+  counts as such a mark. Mark the pixel in the gain map if GaussMLE is to leave it out of a fit too, as it
+  does from version 0.5.0 on. The number of such pixels is named once per camera, and a camera without any
+  other pixel raises.
   Nothing is detected where less than a quarter of the narrow Gaussian's weight is left, that is, more
   than about one PSF sigma inside a wide dead region. At its edge the averages are of fewer pixels, so a
   threshold near the noise gives a few more boxes of noise there, and a molecule near the threshold is

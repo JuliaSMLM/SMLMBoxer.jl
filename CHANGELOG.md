@@ -94,24 +94,24 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   map of 3 ADU standard deviation, about 3% with a QE map of 3% spread, and about 5% with a
   gain map of 5% spread; the count stays within 0.2%. Scalar calibration and readnoise maps
   give the same boxes as 0.4.0, apart from the windows and the rounding described above.
-- A 0 or `NaN` in the gain or the QE map of an `SCMOSCamera`, or an offset that is not finite, marks a dead
-  pixel. It gets no weight in the filter, whatever it recorded. Any other gain or, in a map, QE that is not
-  finite and positive counts as such a mark. The call names once per camera how many such pixels there are.
-  Mark a pixel in the gain map if GaussMLE is to leave it out of a fit too, as it does from version 0.5.0 on.
-  Nothing is detected where such pixels leave less than a quarter of the narrow Gaussian's weight. 0.4.0
-  left out a pixel with a gain of 0, but a molecule beside a dead region 9 pixels wide could get its box
-  inside the region; with one `NaN` gain it gave no boxes at all from `psf_sigma`, and none around that
-  pixel from the direct interface; a `NaN` offset had no effect. A pixel with a QE of 0 kept its weight, so a
-  hot one got a box, and one `NaN` in the QE map took away every box from `psf_sigma`. An infinite readnoise
-  in a map also leaves its pixel out. A camera in which no pixel is left raises `ArgumentError`, also with
-  the direct interface.
-- An sCMOS readnoise that is zero, negative or `NaN` at a pixel that is not dead raises `ArgumentError`
-  with the number of pixels, and so does, with `psf_sigma`, a QE given as one number that is not finite
-  and positive. A zero readnoise previously made the filter return NaN: no boxes for a scalar 0, and none
+- A 0 or `NaN` in the gain or the QE map of an `SCMOSCamera`, or an offset or a readnoise that is not
+  finite, marks a dead pixel. It gets no weight in the filter, whatever the image holds there, NaN and Inf
+  included. Any other gain or, in a map, QE that is not finite and positive counts as such a mark. The call
+  names once per camera how many such pixels there are. Mark a pixel in the gain map if GaussMLE is to
+  leave it out of a fit too, as it does from version 0.5.0 on. Nothing is detected where such pixels leave
+  less than a quarter of the narrow Gaussian's weight. 0.4.0 left out a pixel with a gain of 0, but a
+  molecule beside a dead region 9 pixels wide could get its box inside the region; with one `NaN` gain it
+  gave no boxes at all from `psf_sigma`, and none around that pixel from the direct interface; a `NaN`
+  offset had no effect. A pixel with a QE of 0 kept its weight, so a hot one got a box, and one `NaN` in the
+  QE map took away every box from `psf_sigma`. A camera in which no pixel is left raises `ArgumentError`,
+  also with the direct interface.
+- An sCMOS readnoise that is zero or negative at a pixel that is not dead raises `ArgumentError` with the
+  number of pixels, and so does, with `psf_sigma`, a QE given as one number that is not finite and
+  positive. A zero readnoise previously made the filter return NaN: no boxes for a scalar 0, and none
   within the large Gaussian's window of a zero pixel. For a noise-free readout, use an IdealCamera with
   the image in photons.
-- A NaN or Inf pixel in a float image raises `ArgumentError` with the count and the first
-  (row, col, frame), also under `:auto`; it previously removed or shifted detections nearby.
+- A NaN or Inf pixel in a float image, other than at a dead pixel, raises `ArgumentError` with the count and
+  the first (row, col, frame), also under `:auto`; it previously removed or shifted detections nearby.
   A finite pixel too large for Float32, which detection converts to, is reported as such.
   Integer images skip the check. On the GPU the check runs on the device: about 0.4 ms per
   1000 frames of 256 x 256 (0.5% of the call), with nothing left in the memory pool.

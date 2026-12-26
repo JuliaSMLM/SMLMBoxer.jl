@@ -46,9 +46,9 @@ end
                 continue
             end
             affected = mapped ? 1 : 33 * 33
-            # A pixel without a usable gain, or with an infinite read noise, is dead (test/scmos.jl).
-            if field === :gain || (field === :readnoise && bad == Inf)
-                mapped || argument_message(() -> getboxes(image, cam; psf_sigma=0.13, backend=:cpu), "no usable pixel", "gain")
+            # A pixel without a usable gain, or without a finite read noise, is dead (test/scmos.jl).
+            if field === :gain || (field === :readnoise && !isfinite(bad))
+                mapped || argument_message(() -> getboxes(image, cam; psf_sigma=0.13, backend=:cpu), "no usable pixel", string(field))
                 continue
             end
             field === :qe && mapped && continue    # dead too

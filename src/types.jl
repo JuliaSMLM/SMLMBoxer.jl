@@ -4,9 +4,9 @@
 Configuration for ROI detection via getboxes(). Use the keyword constructor; it
 converts values to field types before validation (e.g. boxsize=9.0 and Int32 fields).
 
-Images must be finite, 2D or 3D, with both dimensions >= boxsize. A zero-frame stack
-returns an empty ROIBatch and BoxesInfo. Non-finite pixels raise ArgumentError with
-the count and first (row, col, frame), including under :auto. Integer inputs skip the scan.
+Images must be 2D or 3D, with both dimensions >= boxsize, and finite outside the camera's dead pixels.
+A zero-frame stack returns an empty ROIBatch and BoxesInfo. Other non-finite pixels raise ArgumentError
+with the count and first (row, col, frame), including under :auto. Integer inputs skip the scan.
 For a noise-free readout, use IdealCamera with the image in photons. Mark a dead or hot pixel of an
 SCMOSCamera with a 0 or NaN in the gain or QE map; see `getboxes` for the rules on calibration values.
 
@@ -380,6 +380,7 @@ mutable struct GetBoxesArgs
     on_wait::Union{Function,Nothing}
     check_pixels::Bool
     detect_in_photons::Bool
+    dead::Union{Nothing,BitMatrix}    # `dead_pixels(camera)`
 
     # Inner constructor handles conversion logic
     function GetBoxesArgs(;
@@ -403,11 +404,12 @@ mutable struct GetBoxesArgs
             minval=something(minval, 0.0), boxsize, overlap, backend,
             auto_timeout, gpu_timeout, on_wait)
         detect_in_photons = camera isa SCMOSCamera && psf_sigma !== nothing
+        dead = nothing
         if camera isa SCMOSCamera
             dead = validate_scmos_calibration(camera; photons=detect_in_photons)
             dead === nothing || @info("$(count(dead)) of $(length(dead)) camera pixels are left out of " *
-                "the detection: their gain or qe is not finite and positive, their offset is not finite, " *
-                "or their readnoise is infinite", maxlog=1, _id=objectid(camera))    # once per camera
+                "the detection: their gain or qe is not finite and positive, or their offset or readnoise " *
+                "is not finite", maxlog=1, _id=objectid(camera))    # once per camera
         end
         # Determine which interface is being used
         if psf_sigma !== nothing
@@ -449,7 +451,7 @@ mutable struct GetBoxesArgs
 
         new(imagestack, camera, boxsize, Float32(overlap), σ_small, σ_large, min_val,
             initial_use_gpu, backend, Float64(auto_timeout), Float64(gpu_timeout), on_wait,
-            check_pixels, detect_in_photons)
+            check_pixels, detect_in_photons, dead)
     end
 end
 
@@ -473,17 +475,17 @@ end
     dead_pixels(camera::SCMOSCamera) -> Union{Nothing,BitMatrix}
 
 The pixels that detection leaves out, or `nothing` without any: those whose gain or, in a map, quantum
-efficiency is not finite and positive, whose offset is not finite, or whose read noise is infinite. A camera
-without any other pixel raises `ArgumentError`.
+efficiency is not finite and positive, or whose offset or read noise is not finite. A camera without any
+other pixel raises `ArgumentError`.
 """
 function dead_pixels(camera::SCMOSCamera)
     # One number for the chip marks no pixel, and only detection in photons uses it.
     qe = camera.qe isa AbstractArray ? camera.qe : one(camera.qe)
     # Most cameras have none: a reduction over each map is several times faster than building the mask.
     mapreduce(is_positive_finite, &, camera.gain) && mapreduce(isfinite, &, camera.offset) &&
-        mapreduce(!=(Inf), &, camera.readnoise) && mapreduce(is_positive_finite, &, qe) && return nothing
+        mapreduce(isfinite, &, camera.readnoise) && mapreduce(is_positive_finite, &, qe) && return nothing
     isdead(readnoise, offset, gain, qe) =
-        !is_positive_finite(gain) || !isfinite(offset) || readnoise == Inf || !is_positive_finite(qe)
+        !is_positive_finite(gain) || !isfinite(offset) || !isfinite(readnoise) || !is_positive_finite(qe)
     dead = isdead.(camera.readnoise, camera.offset, camera.gain, qe)    # one Bool if all are one number
     all(dead) && throw(ArgumentError("the SCMOSCamera has no usable pixel: detection needs a finite " *
         "and positive gain, a finite offset, a finite readnoise and, in a map, a finite and positive qe"))

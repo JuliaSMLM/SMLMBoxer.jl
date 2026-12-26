@@ -103,7 +103,7 @@ end
 @testset "The sCMOS filter gives the same on the GPU and the CPU, with maps" begin
     rng = MersenneTwister(43); n = 64
     readnoise = 1.5f0 .* exp.(0.35f0 .* randn(rng, Float32, n, n))
-    readnoise[20, 30] = 20; readnoise[40, 41] = Inf32
+    readnoise[20, 30] = 20; readnoise[40, 41] = Inf32; readnoise[41, 20] = NaN32
     offset = 100 .+ 3 .* randn(rng, Float32, n, n)
     gain = 0.5f0 .* (1 .+ 0.05f0 .* randn(rng, Float32, n, n))
     # Dead pixels: single ones, and a corner wider than the filter's windows.
@@ -125,5 +125,15 @@ end
         corners(b) = collect(zip(b.x_corners, b.y_corners, b.frame_indices))
         boxes = [first(getboxes(adu, camera; backend, settings..., threshold...)) for backend in (:cpu, :gpu)]
         @test length(boxes[1]) > 20 && corners(boxes[1]) == corners(boxes[2])
+        # What a dead pixel recorded does not matter, on the host or on the GPU; at any other pixel it does.
+        strange = copy(adu); strange[10, 50, :] .= (NaN32, Inf32, -Inf32); strange[5, 5, 2] = NaN32
+        for storage in (identity, CuArray), backend in (:cpu, :gpu)
+            input = storage(strange)
+            b = first(getboxes(input, camera; backend, settings..., threshold...))
+            @test corners(b) == corners(boxes[1]) && isequal(Array(input), strange)
+            bad = copy(strange); bad[30, 31, 3] = NaN32
+            err = try getboxes(storage(bad), camera; backend, settings..., threshold...) catch e e end
+            @test err isa ArgumentError && occursin("1 non-finite pixels; first (row, col, frame) = (30, 31, 3)", sprint(showerror, err))
+        end
     end
 end

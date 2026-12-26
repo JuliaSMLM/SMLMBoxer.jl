@@ -8,16 +8,17 @@ CurrentModule = SMLMBoxer
 Images must be finite 2D images or 3D `(rows, cols, frames)` stacks, with each image
 dimension at least `boxsize`. Unsupported dimensions and undersized images raise
 `ArgumentError` before filtering. A zero-frame stack returns an empty `ROIBatch`
-and `BoxesInfo` (CPU, zero batches). NaN/Inf pixels raise `ArgumentError` with the
-count and first `(row, col, frame)`, including under `:auto`; integers skip the scan.
+and `BoxesInfo` (CPU, zero batches). NaN/Inf outside the dead pixels of an `SCMOSCamera` raise
+`ArgumentError` with the count and first `(row, col, frame)`, including under `:auto`; integers skip the scan.
 
-In an `SCMOSCamera`, a 0 or `NaN` in the `gain` or the `qe` map, or an `offset` that is not finite, marks a
-dead pixel: it gets no weight in the filter, whatever it recorded. Any other `gain` or, in a map, `qe`
-that is not finite and positive counts as such a mark. Mark a pixel in the gain map if GaussMLE is to leave it out of a fit
-too, as it does from version 0.5.0 on. Nothing is detected where dead pixels leave less than a quarter of
-the narrow Gaussian's weight. Their number is named once per camera; a camera with nothing else raises
-`ArgumentError`. At every other pixel `readnoise` must be finite and strictly positive, and with
-`psf_sigma` so must a `qe` given as one number. Errors name the field and affected pixel count.
+In an `SCMOSCamera`, a 0 or `NaN` in the `gain` or the `qe` map, or an `offset` or `readnoise` that is not
+finite, marks a dead pixel: it gets no weight in the filter, whatever the image holds there, NaN and Inf
+included. Any other `gain` or, in a map, `qe` that is not finite and positive counts as such a mark. Mark a
+pixel in the gain map if GaussMLE is to leave it out of a fit too, as it does from version 0.5.0 on. Nothing
+is detected where dead pixels leave less than a quarter of the narrow Gaussian's weight. Their number is
+named once per camera; a camera with nothing else raises `ArgumentError`. At every other pixel `readnoise`
+must be strictly positive, and with `psf_sigma` a `qe` given as one number must be finite and strictly
+positive. Errors name the field and affected pixel count.
 A noise-free readout should use `IdealCamera` with the image in photons.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in

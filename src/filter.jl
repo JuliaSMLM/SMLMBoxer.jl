@@ -289,9 +289,8 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
 
         # Difference in place; ownership of the small result passes to the caller.
         filtered_small .-= filtered_large
-        dead = dead_pixels(args.camera)
-        if dead !== nothing    # below every threshold: no box where too little is left to average
-            supported = supported_pixels(dead, Float32(sigma_small))
+        if args.dead !== nothing    # below every threshold: no box where too little is left to average
+            supported = supported_pixels(args.dead, Float32(sigma_small))
             use_gpu && CUDA.functional() && (supported = supported_gpu = CuArray(supported))
             filtered_small .= ifelse.(supported, filtered_small, typemin(eltype(filtered_small)))
         end

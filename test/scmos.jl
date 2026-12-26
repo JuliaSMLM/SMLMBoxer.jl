@@ -107,8 +107,8 @@ end
 end
 
 @testset "Dead pixels are left out of the detection" begin
-    # The mark of a dead pixel: 0 or NaN in the gain or the QE map, or an offset that is not finite. Any
-    # other gain out of range and an infinite read noise count too.
+    # The mark of a dead pixel: 0 or NaN in the gain or the QE map, or an offset or a read noise that is
+    # not finite. Any other gain out of range counts too.
     n = 33
     background = 10 .+ 3 .* randn(MersenneTwister(5), n, n)
     molecule = [2000 / (2pi * 1.3^2) * exp(-((r - 17)^2 + (c - 17)^2) / (2 * 1.3^2)) for r in 1:n, c in 1:n]
@@ -119,9 +119,9 @@ end
     photon_way, direct_way = (psf_sigma=0.13, min_photons=500), (sigma_small=1.3, sigma_large=2.6, minval=60)
 
     @testset "$field = $bad" for (field, bad) in ((:gain, 0.0), (:gain, NaN), (:gain, -0.5), (:gain, Inf),
-            (:offset, NaN), (:offset, -Inf), (:readnoise, Inf), (:qe, 0.0), (:qe, NaN))
+            (:offset, NaN), (:offset, -Inf), (:readnoise, Inf), (:readnoise, NaN), (:qe, 0.0), (:qe, NaN))
         c = calibration(); c[field][17, 18] = bad
-        for kw in (photon_way, direct_way), recorded in (0, 100, 65535)
+        for kw in (photon_way, direct_way), recorded in (0, 100, 65535, NaN, Inf, -Inf)
             # Beside the center of a molecule: its box stays, within a pixel, and is the only one.
             boxes = find(counts(background .+ molecule, (17, 18), recorded), scmos(c); kw...)
             @test length(boxes) == 1 && maximum(abs.(only(boxes) .- (17, 17))) <= 1
@@ -159,8 +159,27 @@ end
     end
     @test of_noise <= 25    # 91 without the rule
 
+    # A number that is not finite is accepted at a dead pixel, and refused with its place at any other.
+    c = calibration(); c.gain[17, 18] = 0; c.gain[4, 5] = NaN; camera = scmos(c)
+    movie = repeat(counts(background .+ molecule, (17, 18), 0), 1, 1, 3); clean = first(getboxes(movie, camera; backend=:cpu, photon_way...))
+    movie[17, 18, :] .= (NaN32, Inf32, -Inf32); movie[4, 5, 1] = NaN32
+    for (image, kw) in Iterators.product((movie, Float64.(movie), view(movie, :, :, 1:3), PermutedDimsArray(permutedims(movie, (2, 1, 3)), (2, 1, 3))), (photon_way, direct_way))
+        before = copy(image)
+        b = first(getboxes(image, camera; backend=:cpu, kw...))
+        @test length(b) == 3 && isequal(image, before)    # the caller's image stays as it was
+        kw === photon_way && @test (b.x_corners, b.y_corners, b.frame_indices) == (clean.x_corners, clean.y_corners, clean.frame_indices)
+        @test all(k -> isequal(b.data[:, :, k], Float32.(image[range(b.y_corners[k]; length=7), range(b.x_corners[k]; length=7), b.frame_indices[k]])), 1:3)
+    end
+    doubles = Float64.(movie); doubles[17, 18, 2] = 1e300    # finite, and beyond Float32's range
+    @test length(first(getboxes(doubles, camera; backend=:cpu, photon_way...))) == 3
+    refusal(image) = (e = try getboxes(image, camera; backend=:cpu, photon_way...) catch e e end; e isa ArgumentError ? sprint(showerror, e) : e)
+    movie[20, 21, 2] = NaN32; movie[30, 31, 3] = Inf32
+    @test occursin("2 non-finite pixels; first (row, col, frame) = (20, 21, 2)", refusal(movie))
+    doubles[20, 21, 3] = 1e300
+    @test occursin("1 finite pixels outside Float32's range", refusal(doubles)) && occursin("(20, 21, 3)", refusal(doubles))
+
     # The number of dead pixels is named once per camera.
-    camera = scmos(c); im = counts(background, region, 0)
+    c = calibration(); c.gain[region...] .= 0; camera = scmos(c); im = counts(background, region, 0)
     logger = Test.TestLogger()
     Base.CoreLogging.with_logger(logger) do
         find(im, camera; photon_way...); find(im, camera; direct_way...)
@@ -169,7 +188,8 @@ end
     @test_logs find(im, scmos(calibration()); photon_way...)
 
     # A camera in which nothing is left is refused.
-    for (field, bad) in ((:gain, 0.0), (:gain, NaN), (:offset, NaN), (:offset, Inf), (:qe, 0.0)), mapped in (false, true),
+    for (field, bad) in ((:gain, 0.0), (:gain, NaN), (:offset, NaN), (:offset, Inf), (:readnoise, NaN), (:readnoise, Inf), (:qe, 0.0)),
+            mapped in (false, true),
             kw in (photon_way, direct_way)
         field === :qe && !mapped && continue    # one QE for the chip is no mark: test/restored_bugs.jl
         value = mapped ? fill(bad, n, n) : bad
