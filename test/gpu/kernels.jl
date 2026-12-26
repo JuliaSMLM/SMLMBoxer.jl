@@ -108,7 +108,8 @@ end
     gain = 0.5f0 .* (1 .+ 0.05f0 .* randn(rng, Float32, n, n))
     # Dead pixels: single ones, and a corner wider than the filter's windows.
     offset[10, 50] = NaN32; gain[50, 10] = 0; gain[51, 12] = NaN32; gain[1:20, 1:20] .= 0
-    camera = SCMOSCamera(n, n, 0.1f0, readnoise; offset, gain, qe = 0.7f0 .+ 0.1f0 .* rand(rng, Float32, n, n))
+    qe = 0.7f0 .+ 0.1f0 .* rand(rng, Float32, n, n); qe[30, 20] = 0; qe[45, 45] = NaN32
+    camera = SCMOSCamera(n, n, 0.1f0, readnoise; offset, gain, qe)
     adu = 120 .+ 5 .* randn(rng, Float32, n, n, 3)
     x = SMLMBoxer.reshape_for_flux(adu)
     for settings in ((psf_sigma = 0.13,), (sigma_small = 0.7, sigma_large = 2.6))

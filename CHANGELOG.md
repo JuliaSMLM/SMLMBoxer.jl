@@ -101,13 +101,14 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   narrow Gaussian's weight. 0.4.0 left out a pixel with a gain of 0, but a molecule beside a dead region 9
   pixels wide could get its box inside the region; with one `NaN` gain it gave no
   boxes at all from `psf_sigma`, and none around that pixel from the direct interface; a `NaN` offset had
-  no effect. An infinite readnoise in a map also leaves its pixel out. A camera in which no pixel is left
-  raises `ArgumentError`, also with the direct interface.
-- An sCMOS readnoise that is zero, negative or not finite at a pixel that is not dead raises
-  `ArgumentError` with the number of pixels, and so does a QE with `psf_sigma`, which divides by it. A
-  zero readnoise previously made the filter return NaN: no boxes for a scalar 0, and none within the
-  large Gaussian's window of a zero pixel. For a noise-free readout, use an IdealCamera with the image
-  in photons.
+  no effect. A 0 or `NaN` in a QE map also leaves its pixel out of the detection, but not out of a fit,
+  which does not read the QE. So does an infinite readnoise in a map, which a fit refuses. A camera in
+  which no pixel is left raises `ArgumentError`, also with the direct interface.
+- An sCMOS readnoise that is zero, negative or `NaN` at a pixel that is not dead raises `ArgumentError`
+  with the number of pixels, and so does, with `psf_sigma`, a QE given as one number that is not finite
+  and positive. A zero readnoise previously made the filter return NaN: no boxes for a scalar 0, and none
+  within the large Gaussian's window of a zero pixel. For a noise-free readout, use an IdealCamera with
+  the image in photons.
 - A NaN or Inf pixel in a float image raises `ArgumentError` with the count and the first
   (row, col, frame), also under `:auto`; it previously removed or shifted detections nearby.
   A finite pixel too large for Float32, which detection converts to, is reported as such.

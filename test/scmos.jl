@@ -108,6 +108,7 @@ end
 
 @testset "Dead pixels are left out of the detection" begin
     # The pixels a GaussMLE fit leaves out: a gain of 0, negative or not finite, an offset not finite.
+    # Detection also leaves out those with an infinite read noise or, in a map, a QE of 0 or NaN.
     n = 33
     background = 10 .+ 3 .* randn(MersenneTwister(5), n, n)
     molecule = [2000 / (2pi * 1.3^2) * exp(-((r - 17)^2 + (c - 17)^2) / (2 * 1.3^2)) for r in 1:n, c in 1:n]
@@ -118,7 +119,7 @@ end
     photon_way, direct_way = (psf_sigma=0.13, min_photons=500), (sigma_small=1.3, sigma_large=2.6, minval=60)
 
     @testset "$field = $bad" for (field, bad) in ((:gain, 0.0), (:gain, NaN), (:gain, -0.5), (:gain, Inf),
-            (:offset, NaN), (:offset, -Inf), (:readnoise, Inf))
+            (:offset, NaN), (:offset, -Inf), (:readnoise, Inf), (:qe, 0.0), (:qe, NaN))
         c = calibration(); c[field][17, 18] = bad
         for kw in (photon_way, direct_way), recorded in (0, 100, 65535)
             # Beside the center of a molecule: its box stays, within a pixel, and is the only one.
@@ -168,8 +169,9 @@ end
     @test_logs find(im, scmos(calibration()); photon_way...)
 
     # A camera in which nothing is left is refused.
-    for (field, bad) in ((:gain, 0.0), (:gain, NaN), (:offset, NaN), (:offset, Inf)), mapped in (false, true),
+    for (field, bad) in ((:gain, 0.0), (:gain, NaN), (:offset, NaN), (:offset, Inf), (:qe, 0.0)), mapped in (false, true),
             kw in (photon_way, direct_way)
+        field === :qe && !mapped && continue    # one QE for the chip is no mark: test/restored_bugs.jl
         value = mapped ? fill(bad, n, n) : bad
         camera = scmos(merge(calibration(), NamedTuple{(field,)}((value,))))
         err = try find(im, camera; kw...) catch e e end

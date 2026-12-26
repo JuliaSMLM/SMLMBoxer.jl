@@ -51,6 +51,7 @@ end
                 mapped || argument_message(() -> getboxes(image, cam; psf_sigma=0.13, backend=:cpu), "no usable pixel", "gain")
                 continue
             end
+            field === :qe && mapped && continue    # dead too
             for psf_sigma in (field === :qe ? (0.13,) : (nothing, 0.13))
                 argument_message(() -> getboxes(image, cam; psf_sigma, backend=:cpu),
                     string(field), string(affected), "IdealCamera", "photons")
@@ -242,7 +243,7 @@ end
         @test length(inner) > 1
         @test all(maximum(abs.(inner[i] .- inner[j])) >= 7 for i in eachindex(inner) for j in 1:i-1)
         # An infinite read noise leaves a pixel out, also at the spot's center; the direct interface
-        # does not use the quantum efficiency.
+        # does not use a quantum efficiency given as one number.
         for at in ((17, 17), (2, 2))
             noise = ones(33, 33); noise[at...] = Inf
             cam = SCMOSCamera(33, 33, 0.1, noise)
@@ -251,8 +252,7 @@ end
             end
         end
         argument_message(() -> boxes(image, SCMOSCamera(33, 33, 0.1, fill(Inf, 33, 33)); psf_sigma=0.13), "no usable pixel", "readnoise")
-        qe = ones(33, 33); qe[17, 17] = 0
-        @test length(boxes(image, SCMOSCamera(33, 33, 0.1, 1.; qe); sigma_small=1.3, sigma_large=2.6, minval=20)) == 1
+        @test length(boxes(image, SCMOSCamera(33, 33, 0.1, 1.; qe=0.); sigma_small=1.3, sigma_large=2.6, minval=20)) == 1
     end
 
     @testset "Low-precision sCMOS calibration does not overflow the variance" begin

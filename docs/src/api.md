@@ -13,10 +13,11 @@ count and first `(row, col, frame)`, including under `:auto`; integers skip the 
 
 A pixel of an `SCMOSCamera` whose `gain` is not finite and positive, or whose `offset` is not finite, is
 dead: it gets no weight in the filter, whatever it recorded, and GaussMLE leaves it out of a fit from
-version 0.5.0 on. Mark a dead pixel with a gain of 0 or `NaN` (an infinite `readnoise` in a map does the
-same here). Nothing is detected where dead pixels leave less than a quarter of the narrow Gaussian's
-weight. Their number is named once per camera; a camera with nothing else raises `ArgumentError`. At every other pixel `readnoise`, and with `psf_sigma` `qe`, must be finite and strictly
-positive. Errors name the field and affected pixel count.
+version 0.5.0 on. Mark a dead pixel with a gain of 0 or `NaN`. A 0 or `NaN` in a `qe` map marks a pixel
+for the detection only: a fit does not read `qe`. Nothing is detected where dead pixels leave less than a
+quarter of the narrow Gaussian's weight. Their number is named once per camera; a camera with nothing else
+raises `ArgumentError`. At every other pixel `readnoise` must be finite and strictly positive, and with
+`psf_sigma` so must a `qe` given as one number. Errors name the field and affected pixel count.
 A noise-free readout should use `IdealCamera` with the image in photons.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in

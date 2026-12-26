@@ -121,13 +121,13 @@ When using the PSF-aware interface with `psf_sigma` (in microns):
 
 When an SCMOSCamera is provided, the package uses **variance-weighted filtering** based on the
 SMITE algorithm. A pixel whose gain is not finite and positive, or whose offset is not finite, is dead: it
-gets no weight, whatever it recorded, so mark a dead pixel with a gain of 0 or `NaN` (an infinite read
-noise in a map does the same). GaussMLE leaves it out of a fit too, from version 0.5.0 on. Nothing is
-detected where dead pixels leave less than a quarter of the narrow Gaussian's weight. The number of dead
-pixels is named once per camera; a camera with nothing else raises `ArgumentError`.
-At every other pixel readnoise, and with `psf_sigma` qe, must be finite and > 0; otherwise `ArgumentError`
-names the field and affected pixel count. A noise-free readout should use an IdealCamera with the image
-in photons.
+gets no weight, whatever it recorded, so mark a dead pixel with a gain of 0 or `NaN`. GaussMLE leaves it
+out of a fit too, from version 0.5.0 on. A 0 or `NaN` in a QE map marks a pixel for the detection only: a
+fit does not read the QE. Nothing is detected where dead pixels leave less than a quarter of the narrow
+Gaussian's weight. The number of dead pixels is named once per camera; a camera with nothing else raises
+`ArgumentError`. At every other pixel readnoise must be finite and > 0, and with `psf_sigma` so must a qe
+given as one number; otherwise `ArgumentError` names the field and affected pixel count. A noise-free
+readout should use an IdealCamera with the image in photons.
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
 photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
 in photons². Offset, gain and QE may each be scalar or maps. The threshold uses effective gain 1 and the

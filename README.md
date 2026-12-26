@@ -99,13 +99,14 @@ field or pixels at fault:
 - Images are 2D or 3D `(rows, cols, frames)`, at least `boxsize` in each image dimension, and
   free of NaN and Inf (integer images skip that scan). A stack of zero frames returns an empty
   `ROIBatch`.
-- An `SCMOSCamera` needs a finite, positive `readnoise`, and `qe` with `psf_sigma`, scalar or per pixel.
+- An `SCMOSCamera` needs a finite, positive `readnoise`, scalar or per pixel, and with `psf_sigma` such a `qe`.
   For a noise-free readout, use an `IdealCamera` with the image in photons.
 - Mark a dead or hot pixel of an `SCMOSCamera` in the gain map, with a gain of 0 or `NaN`. A pixel whose
   gain is not finite and positive, or whose offset is not finite, gets no weight in the filter, whatever
   it recorded. GaussMLE leaves the same pixels out of a fit from version 0.5.0 on. Their number is
   named once per camera, and a camera without any other pixel raises. The image itself must still be free
-  of NaN there. An infinite `readnoise` in a map does the same here, but a GaussMLE fit refuses it.
+  of NaN there. A 0 or `NaN` in a `qe` map leaves the pixel out of the detection too, but not out of a fit,
+  which does not read `qe`; an infinite `readnoise` in a map does the same here, but a GaussMLE fit refuses it.
   Nothing is detected where less than a quarter of the narrow Gaussian's weight is left, that is, more
   than about one PSF sigma inside a wide dead region. At its edge the averages are of fewer pixels, so a
   threshold near the noise gives a few more boxes of noise there, and a molecule near the threshold is

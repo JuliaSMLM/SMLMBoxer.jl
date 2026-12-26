@@ -406,8 +406,8 @@ mutable struct GetBoxesArgs
         if camera isa SCMOSCamera
             dead = validate_scmos_calibration(camera; photons=detect_in_photons)
             dead === nothing || @info("$(count(dead)) of $(length(dead)) camera pixels are left out of " *
-                "the detection: their gain is not finite and positive, their offset is not finite, or " *
-                "their readnoise is infinite", maxlog=1, _id=objectid(camera))    # once per camera
+                "the detection: their gain or qe is not finite and positive, their offset is not finite, " *
+                "or their readnoise is infinite", maxlog=1, _id=objectid(camera))    # once per camera
         end
         # Determine which interface is being used
         if psf_sigma !== nothing
@@ -474,16 +474,20 @@ end
 
 The pixels that detection leaves out, or `nothing` without any: those whose gain is not finite and
 positive or whose offset is not finite, which GaussMLE leaves out too from 0.5.0 on, and those whose read noise
-is infinite. A camera without any other pixel raises `ArgumentError`.
+is infinite or whose quantum efficiency is not finite and positive in a map, which it does not. A camera
+without any other pixel raises `ArgumentError`.
 """
 function dead_pixels(camera::SCMOSCamera)
+    # One number for the chip marks no pixel, and only detection in photons uses it.
+    qe = camera.qe isa AbstractArray ? camera.qe : one(camera.qe)
     # Most cameras have none: a reduction over each map is several times faster than building the mask.
     mapreduce(is_positive_finite, &, camera.gain) && mapreduce(isfinite, &, camera.offset) &&
-        mapreduce(!=(Inf), &, camera.readnoise) && return nothing
-    isdead(readnoise, offset, gain) = !is_positive_finite(gain) || !isfinite(offset) || readnoise == Inf
-    dead = isdead.(camera.readnoise, camera.offset, camera.gain)    # one Bool if all are one number
+        mapreduce(!=(Inf), &, camera.readnoise) && mapreduce(is_positive_finite, &, qe) && return nothing
+    isdead(readnoise, offset, gain, qe) =
+        !is_positive_finite(gain) || !isfinite(offset) || readnoise == Inf || !is_positive_finite(qe)
+    dead = isdead.(camera.readnoise, camera.offset, camera.gain, qe)    # one Bool if all are one number
     all(dead) && throw(ArgumentError("the SCMOSCamera has no usable pixel: detection needs a finite " *
-        "and positive gain, a finite offset and a finite readnoise"))
+        "and positive gain, a finite offset, a finite readnoise and, in a map, a finite and positive qe"))
     return dead
 end
 
