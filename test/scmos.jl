@@ -107,8 +107,8 @@ end
 end
 
 @testset "Dead pixels are left out of the detection" begin
-    # The pixels a GaussMLE fit leaves out: a gain of 0, negative or not finite, an offset not finite.
-    # Detection also leaves out those with an infinite read noise or, in a map, a QE of 0 or NaN.
+    # The mark of a dead pixel: 0 or NaN in the gain or the QE map, or an offset that is not finite. Any
+    # other gain out of range and an infinite read noise count too.
     n = 33
     background = 10 .+ 3 .* randn(MersenneTwister(5), n, n)
     molecule = [2000 / (2pi * 1.3^2) * exp(-((r - 17)^2 + (c - 17)^2) / (2 * 1.3^2)) for r in 1:n, c in 1:n]

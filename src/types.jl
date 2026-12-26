@@ -8,7 +8,7 @@ Images must be finite, 2D or 3D, with both dimensions >= boxsize. A zero-frame s
 returns an empty ROIBatch and BoxesInfo. Non-finite pixels raise ArgumentError with
 the count and first (row, col, frame), including under :auto. Integer inputs skip the scan.
 For a noise-free readout, use IdealCamera with the image in photons. Mark a dead or hot pixel of an
-SCMOSCamera with a gain of 0 or NaN; see `getboxes` for the rules on calibration values.
+SCMOSCamera with a 0 or NaN in the gain or QE map; see `getboxes` for the rules on calibration values.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
 photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
@@ -472,9 +472,8 @@ end
 """
     dead_pixels(camera::SCMOSCamera) -> Union{Nothing,BitMatrix}
 
-The pixels that detection leaves out, or `nothing` without any: those whose gain is not finite and
-positive or whose offset is not finite, which GaussMLE leaves out too from 0.5.0 on, and those whose read noise
-is infinite or whose quantum efficiency is not finite and positive in a map, which it does not. A camera
+The pixels that detection leaves out, or `nothing` without any: those whose gain or, in a map, quantum
+efficiency is not finite and positive, whose offset is not finite, or whose read noise is infinite. A camera
 without any other pixel raises `ArgumentError`.
 """
 function dead_pixels(camera::SCMOSCamera)
