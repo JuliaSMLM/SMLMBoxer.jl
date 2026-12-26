@@ -204,10 +204,25 @@ frames. If either image dimension is at most `2p`, every pixel is a border pixel
 end
 
 """
-The difference of the two weighted averages. Where every pixel of a window is dead there is no average
-(0 / 0): the result is below every threshold, so no box comes of it.
+    supported_pixels(dead, sigma) -> BitMatrix
+
+The pixels where the average with the narrow Gaussian `sigma` can be trusted beside dead pixels: those
+whose live neighbors hold at least a quarter of its weight in the image. Deeper in a dead region the
+average is that of a few pixels at the window's rim, so a molecule beside the region gave its highest
+value inside it, and noise gave boxes there. Limits from 0.2 to 0.33 did the same on simulated molecules
+beside regions up to 9 pixels wide; at 0.5, molecules on 2 dead columns were lost.
 """
-weighted_difference(small::T, large::T) where T = (d = small - large; isnan(d) ? typemin(T) : d)
+function supported_pixels(dead::AbstractMatrix{Bool}, sigma::Float32)
+    gaussian = window_gaussian(sigma, size(dead), Float32)
+    held(weight) = gaussian_sums!(similar(weight), similar(weight), weight, gaussian)
+    return held(Float32.(.!dead)) .>= 0.25f0 .* held(ones(Float32, size(dead)))
+end
+
+# One axis of the sCMOS filter's window. Offsets that reach past the whole image add nothing, however wide sigma is.
+function window_gaussian(sigma::Float32, imagesize, T)
+    reach = min(variance_gaussian_window(sigma), max(1, imagesize...) - 1)
+    return T[exp(-Float32(d^2) / (2 * sigma^2)) for d in -reach:reach]
+end
 
 """
     dog_filter_variance_weighted(imagestack, sigma_small, sigma_large, args; use_gpu=args.use_gpu)
@@ -241,7 +256,7 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
     variance_map = convert(Matrix{eltype(imagestack)}, get_weighting_variance(
         args.camera, (nrows, ncols); photons=args.detect_in_photons))
 
-    input_gpu = variance_gpu = filtered_small = filtered_large = nothing
+    input_gpu = variance_gpu = supported_gpu = filtered_small = filtered_large = nothing
     completed = false
     try
         input = imagestack
@@ -273,11 +288,17 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
                                                     Float32(sigma_large), use_gpu)
 
         # Difference in place; ownership of the small result passes to the caller.
-        filtered_small .= weighted_difference.(filtered_small, filtered_large)
+        filtered_small .-= filtered_large
+        dead = dead_pixels(args.camera)
+        if dead !== nothing    # below every threshold: no box where too little is left to average
+            supported = supported_pixels(dead, Float32(sigma_small))
+            use_gpu && CUDA.functional() && (supported = supported_gpu = CuArray(supported))
+            filtered_small .= ifelse.(supported, filtered_small, typemin(eltype(filtered_small)))
+        end
         completed = true
         return filtered_small
     finally
-        free_gpu_arrays(input_gpu, variance_gpu, filtered_large,
+        free_gpu_arrays(input_gpu, variance_gpu, supported_gpu, filtered_large,
             completed ? nothing : filtered_small; failed=!completed)
     end
 end
@@ -462,9 +483,7 @@ function convolve_variance_weighted(imagestack::AbstractArray{T},
         end
     else
         filtered = similar(imagestack)
-        # Offsets that reach past the whole image add nothing, however wide sigma is.
-        reach = min(winsize, max(1, nrows, ncols) - 1)
-        gaussian = T[exp(-Float32(d^2) / (2 * sigma^2)) for d in -reach:reach]
+        gaussian = window_gaussian(sigma, (nrows, ncols), T)
         weight = Matrix{T}(undef, nrows, ncols)
         weight .= inv.(variance_map)
         weightsum = gaussian_sums!(similar(weight), similar(weight), weight, gaussian)

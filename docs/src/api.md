@@ -12,9 +12,10 @@ and `BoxesInfo` (CPU, zero batches). NaN/Inf pixels raise `ArgumentError` with t
 count and first `(row, col, frame)`, including under `:auto`; integers skip the scan.
 
 A pixel of an `SCMOSCamera` whose `gain` is not finite and positive, or whose `offset` is not finite, is
-dead: it gets no weight in the filter and gives no box, as a GaussMLE fit leaves it out. Mark a dead pixel
-with a gain of 0 or `NaN`. Their number is named once per camera; a camera with nothing else raises
-`ArgumentError`. At every other pixel `readnoise`, and with `psf_sigma` `qe`, must be finite and strictly
+dead: it gets no weight in the filter, whatever it recorded, and GaussMLE leaves it out of a fit from
+version 0.5.0 on. Mark a dead pixel with a gain of 0 or `NaN` (an infinite `readnoise` in a map does the
+same here). Nothing is detected where dead pixels leave less than a quarter of the narrow Gaussian's
+weight. Their number is named once per camera; a camera with nothing else raises `ArgumentError`. At every other pixel `readnoise`, and with `psf_sigma` `qe`, must be finite and strictly
 positive. Errors name the field and affected pixel count.
 A noise-free readout should use `IdealCamera` with the image in photons.
 

@@ -102,10 +102,14 @@ field or pixels at fault:
 - An `SCMOSCamera` needs a finite, positive `readnoise`, and `qe` with `psf_sigma`, scalar or per pixel.
   For a noise-free readout, use an `IdealCamera` with the image in photons.
 - Mark a dead or hot pixel of an `SCMOSCamera` in the gain map, with a gain of 0 or `NaN`. A pixel whose
-  gain is not finite and positive, or whose offset is not finite, gets no weight in the filter and gives
-  no box, whatever it recorded and however many lie together; a GaussMLE fit leaves the same pixels out.
-  Their number is named once per camera. A camera without any other pixel raises. The image itself must
-  still be free of NaN there.
+  gain is not finite and positive, or whose offset is not finite, gets no weight in the filter, whatever
+  it recorded. GaussMLE leaves the same pixels out of a fit from version 0.5.0 on. Their number is
+  named once per camera, and a camera without any other pixel raises. The image itself must still be free
+  of NaN there. An infinite `readnoise` in a map does the same here, but a GaussMLE fit refuses it.
+  Nothing is detected where less than a quarter of the narrow Gaussian's weight is left, that is, more
+  than about one PSF sigma inside a wide dead region. At its edge the averages are of fewer pixels, so a
+  threshold near the noise gives a few more boxes of noise there, and a molecule near the threshold is
+  lost more often.
 - `psf_sigma` must be in the unit of the camera's pixel edges. A PSF below 0.09 or above 100 pixels
   raises, and one below 0.3 pixel warns.
 - `min_photons` needs `psf_sigma` (with `psf_sigma` alone, 500 is used), and `psf_sigma` needs a

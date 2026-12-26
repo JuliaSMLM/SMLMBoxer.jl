@@ -119,5 +119,10 @@ end
         @test 1 < count(!, found) < 3 * 20^2 && all(==(-Inf32), cpu[.!found]) && isfinite.(gpu) == found
         @test maximum(abs, cpu[found]) > 1
         @test maximum(abs, gpu[found] .- cpu[found]) < 1f-3    # of averages near 40 photons or 120 counts
+        # The whole call, with a threshold in the noise.
+        threshold = haskey(settings, :psf_sigma) ? (min_photons = 60,) : (minval = 5,)
+        corners(b) = collect(zip(b.x_corners, b.y_corners, b.frame_indices))
+        boxes = [first(getboxes(adu, camera; backend, settings..., threshold...)) for backend in (:cpu, :gpu)]
+        @test length(boxes[1]) > 20 && corners(boxes[1]) == corners(boxes[2])
     end
 end

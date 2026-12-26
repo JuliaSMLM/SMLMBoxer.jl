@@ -140,7 +140,23 @@ end
         @test isempty(find(counts(background, region, stripes), scmos(c); kw...))
     end
     everywhere = find(counts(background, region, stripes), scmos(c); direct_way..., minval=-Inf)
-    @test !isempty(everywhere) && !any(p -> all(in(10:24), p), everywhere)
+    @test !isempty(everywhere) && !any(p -> all(in(7:27), p), everywhere)    # one pixel inside, or outside
+
+    # A molecule beside dead pixels too many to average across keeps its box, and gets no other.
+    rng = MersenneTwister(6)
+    of_noise = 0
+    for dead in ((13:21, 18:26), (1:n, 18:22), (1:n, 18:26))
+        wide = calibration(); wide.gain[dead...] .= 0; beside = scmos(wide)
+        noisy(photons) = photons .+ sqrt.(photons) .* randn(rng, n, n)
+        for kw in (photon_way, direct_way), _ in 1:20
+            boxes = find(counts(noisy(10 .+ molecule), dead, 65535), beside; kw...)
+            @test length(boxes) == 1 && maximum(abs.(only(boxes) .- (17, 17))) <= 1
+        end
+        # Bright background alone, with a threshold near its noise: 100 frames.
+        stack = cat((counts(noisy(fill(200.0, n, n)), dead, 0) for _ in 1:100)...; dims=3)
+        of_noise += length(find(stack, beside; psf_sigma=0.13, min_photons=400))
+    end
+    @test of_noise <= 25    # 91 without the rule
 
     # The number of dead pixels is named once per camera.
     camera = scmos(c); im = counts(background, region, 0)

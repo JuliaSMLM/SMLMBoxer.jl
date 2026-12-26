@@ -7,12 +7,8 @@ converts values to field types before validation (e.g. boxsize=9.0 and Int32 fie
 Images must be finite, 2D or 3D, with both dimensions >= boxsize. A zero-frame stack
 returns an empty ROIBatch and BoxesInfo. Non-finite pixels raise ArgumentError with
 the count and first (row, col, frame), including under :auto. Integer inputs skip the scan.
-For SCMOSCamera, every readnoise, gain and qe value must be finite and > 0; errors
-name the field and affected pixel count. For a noise-free readout, use IdealCamera
-with the image in photons. In a readnoise map, a large value (1e4 to 1e6 e⁻) makes the filter
-nearly ignore a bad pixel or a small cluster; a very small one gives it nearly all the weight and hides
-the spots around it. A bad region as wide as the filter (about 7 times the PSF sigma) can still
-give boxes: drop those after the call.
+For a noise-free readout, use IdealCamera with the image in photons. Mark a dead or hot pixel of an
+SCMOSCamera with a gain of 0 or NaN; see `getboxes` for the rules on calibration values.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
 photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
@@ -477,7 +473,7 @@ end
     dead_pixels(camera::SCMOSCamera) -> Union{Nothing,BitMatrix}
 
 The pixels that detection leaves out, or `nothing` without any: those whose gain is not finite and
-positive or whose offset is not finite, which a GaussMLE fit leaves out too, and those whose read noise
+positive or whose offset is not finite, which GaussMLE leaves out too from 0.5.0 on, and those whose read noise
 is infinite. A camera without any other pixel raises `ArgumentError`.
 """
 function dead_pixels(camera::SCMOSCamera)
@@ -507,7 +503,7 @@ function validate_scmos_calibration(camera::SCMOSCamera; photons::Bool=false)
         affected = bad isa Bool ? bad * prod(length.((camera.pixel_edges_x, camera.pixel_edges_y)) .- 1) : count(bad)
         affected == 0 || throw(ArgumentError(
             "$field has $affected affected pixels; values must be finite and positive (> 0). " *
-            "A noise-free readout should use an IdealCamera with the image in photons."))
+            "Mark a dead pixel with a gain of 0. A noise-free readout should use an IdealCamera with the image in photons."))
     end
     return dead
 end

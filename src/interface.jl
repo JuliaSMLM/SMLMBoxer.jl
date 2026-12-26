@@ -121,8 +121,10 @@ When using the PSF-aware interface with `psf_sigma` (in microns):
 
 When an SCMOSCamera is provided, the package uses **variance-weighted filtering** based on the
 SMITE algorithm. A pixel whose gain is not finite and positive, or whose offset is not finite, is dead: it
-gets no weight and gives no box, as a GaussMLE fit leaves it out, so mark a dead pixel with a gain of 0
-or `NaN`. Their number is named once per camera; a camera with nothing else raises `ArgumentError`.
+gets no weight, whatever it recorded, so mark a dead pixel with a gain of 0 or `NaN` (an infinite read
+noise in a map does the same). GaussMLE leaves it out of a fit too, from version 0.5.0 on. Nothing is
+detected where dead pixels leave less than a quarter of the narrow Gaussian's weight. The number of dead
+pixels is named once per camera; a camera with nothing else raises `ArgumentError`.
 At every other pixel readnoise, and with `psf_sigma` qe, must be finite and > 0; otherwise `ArgumentError`
 names the field and affected pixel count. A noise-free readout should use an IdealCamera with the image
 in photons.

@@ -94,12 +94,15 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   map of 3 ADU standard deviation, about 3% with a QE map of 3% spread, and about 5% with a
   gain map of 5% spread; the count stays within 0.2%. Scalar calibration and readnoise maps
   give the same boxes as 0.4.0, apart from the windows and the rounding described above.
-- A dead pixel of an `SCMOSCamera` can be marked in the gain map with 0 or `NaN`, as for a GaussMLE fit.
-  A pixel whose gain is not finite and positive, or whose offset is not finite, gets no weight in the
-  filter and gives no box, whatever it recorded, and the call names once per camera how many there
-  are. 0.4.0 left out a pixel with a gain of 0; with one `NaN` gain it gave no boxes at all from
-  `psf_sigma`, and none around that pixel from the direct interface; a `NaN` offset had no effect. An
-  infinite readnoise in a map also leaves its pixel out, as before. A camera in which no pixel is left raises `ArgumentError`, also with the direct interface.
+- A dead pixel of an `SCMOSCamera` can be marked in the gain map with 0 or `NaN`; GaussMLE leaves the
+  same pixels out of a fit from version 0.5.0 on. A pixel whose gain is not finite and positive, or whose
+  offset is not finite, gets no weight in the filter, whatever it recorded, and the call names once per
+  camera how many there are. Nothing is detected where such pixels leave less than a quarter of the
+  narrow Gaussian's weight. 0.4.0 left out a pixel with a gain of 0, but a molecule beside a dead region 9
+  pixels wide could get its box inside the region; with one `NaN` gain it gave no
+  boxes at all from `psf_sigma`, and none around that pixel from the direct interface; a `NaN` offset had
+  no effect. An infinite readnoise in a map also leaves its pixel out. A camera in which no pixel is left
+  raises `ArgumentError`, also with the direct interface.
 - An sCMOS readnoise that is zero, negative or not finite at a pixel that is not dead raises
   `ArgumentError` with the number of pixels, and so does a QE with `psf_sigma`, which divides by it. A
   zero readnoise previously made the filter return NaN: no boxes for a scalar 0, and none within the
