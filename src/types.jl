@@ -33,9 +33,9 @@ Use either PSF-aware interface (psf_sigma + min_photons) or advanced interface
 - `psf_sigma::Union{Float64,Nothing}`: PSF sigma in microns (e.g., 0.13 for 130nm PSF), the unit
   of the camera's pixel edges. Must be finite and > 0, and between 0.09 and 100 pixels
   (outside, `getboxes` raises `ArgumentError`: `psf_sigma` and the camera are most likely in
-  different units; below 0.3 pixel it warns). Requires a camera with uniform square pixels
-  (relative tolerance 1e-4); otherwise use sigma_small/sigma_large in pixels. When set, overrides sigma_small/sigma_large/minval.
-- `min_photons::Union{Float64,Nothing}`: Positive finite photon threshold. Defaults to
+  different units; below 0.3 pixel it warns). Requires a camera with uniform square pixels (to within
+  5%; the x pixel size is used); otherwise use sigma_small/sigma_large in pixels. When set, overrides sigma_small/sigma_large/minval.
+- `min_photons::Union{Float64,Nothing}`: Photon threshold, finite and >= 0. Defaults to
   `nothing`; requires `psf_sigma`. With `psf_sigma`, omission stores 500.0. A noise-free,
   pixel-integrated Gaussian centered on a pixel just reaches the threshold at this
   photon count. A spot centered on a pixel corner needs more photons, about 1.1× at a
@@ -49,7 +49,8 @@ Use either PSF-aware interface (psf_sigma + min_photons) or advanced interface
   the threshold in photoelectrons then follows the local QE.
 
 ## Advanced Interface (Direct Control)
-Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be finite.
+Used, and checked, without `psf_sigma`. Sigmas must be finite with `0 < sigma_small < sigma_large`;
+`minval` must be below Inf.
 
 - `sigma_small::Float64`: Small Gaussian sigma in pixels (default: 1.0)
 - `sigma_large::Float64`: Large Gaussian sigma in pixels (default: 2.0)
@@ -57,7 +58,7 @@ Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be fin
   local maxima of the noise too: hundreds of boxes per 128 × 128 frame of background alone)
 
 ## Box Parameters
-`boxsize >= 1` must fit both image dimensions; `overlap` must be finite and >= 0.
+`boxsize >= 1` must fit both image dimensions; `overlap` must be finite.
 
 - `boxsize::Int`: ROI box size in pixels, odd or even (default: 7)
 - `overlap::Float64`: pixels (default 2.0). Local maxima are found in a square window of k =
@@ -118,20 +119,24 @@ end
 """Validate keyword parameters shared by the configuration and internal argument paths."""
 function validate_boxer_parameters(; psf_sigma, min_photons, sigma_small, sigma_large,
         minval, boxsize, overlap, backend, auto_timeout, gpu_timeout, on_wait)
-    for (field, value) in ((:sigma_small, sigma_small), (:sigma_large, sigma_large),
-                           (:psf_sigma, psf_sigma), (:min_photons, min_photons))
-        value === nothing && continue
-        isfinite(value) && value > 0 || throw(ArgumentError(
-            "$field=$value must be finite and > 0"))
+    if psf_sigma === nothing
+        for (field, value) in ((:sigma_small, sigma_small), (:sigma_large, sigma_large))
+            isfinite(value) && value > 0 || throw(ArgumentError(
+                "$field=$value must be finite and > 0"))
+        end
+        sigma_small < sigma_large || throw(ArgumentError(
+            "sigma_small=$sigma_small must be smaller than sigma_large=$sigma_large"))
+        minval < Inf || throw(ArgumentError("minval=$minval must be a number below Inf"))
+        min_photons === nothing || throw(ArgumentError(
+            "min_photons=$min_photons requires psf_sigma; use minval for a direct pixel threshold"))
+    else    # psf_sigma overrides the three direct settings, so their values do not matter
+        isfinite(psf_sigma) && psf_sigma > 0 || throw(ArgumentError(
+            "psf_sigma=$psf_sigma must be finite and > 0"))
+        min_photons === nothing || isfinite(min_photons) && min_photons >= 0 || throw(ArgumentError(
+            "min_photons=$min_photons must be finite and >= 0"))
     end
-    sigma_small < sigma_large || throw(ArgumentError(
-        "sigma_small=$sigma_small must be smaller than sigma_large=$sigma_large"))
-    min_photons !== nothing && psf_sigma === nothing && throw(ArgumentError(
-        "min_photons=$min_photons requires psf_sigma; use minval for a direct pixel threshold"))
-    isfinite(minval) || throw(ArgumentError("minval=$minval must be finite"))
     boxsize >= 1 || throw(ArgumentError("boxsize=$boxsize must be >= 1"))
-    isfinite(overlap) && overlap >= 0 || throw(ArgumentError(
-        "overlap=$overlap must be finite and >= 0"))
+    isfinite(overlap) || throw(ArgumentError("overlap=$overlap must be finite"))
     backend in (:cpu, :gpu, :auto) || throw(ArgumentError(
         "backend=$backend must be :cpu, :gpu, or :auto"))
     for (field, value) in ((:auto_timeout, auto_timeout), (:gpu_timeout, gpu_timeout))
@@ -208,13 +213,12 @@ end
     get_pixel_size(camera::AbstractCamera)
 
 Extract pixel size in microns for PSF-aware detection, or raise `ArgumentError` unless the
-pixels are uniform and square (relative tolerance 1e-4); such cameras can use direct pixel
-sigmas. The rules, with each axis's pitch its span over its pixel count:
-- every pixel's width is positive and within 1e-4 of its axis's pitch, beyond the rounding of
-  its two edges, at least single precision even when stored as Float64 (edges computed in
-  Float32 and widened keep that rounding; a uniform 2048-pixel Float32 camera has widths off by
-  up to 1.5e-4);
-- the two pitches agree within 1e-4, beyond the rounding of the four end edges over the counts.
+pixels are uniform and square to within 5%; other cameras can use direct pixel sigmas. Pixel sizes
+measured along x and y differ by a few percent with some optics, which hardly changes the filter.
+The rules, with each axis's pitch its span over its pixel count:
+- every pixel's width is positive and within 5% of its axis's pitch, beyond the rounding of its two
+  edges, at least single precision even when stored as Float64;
+- the two pitches agree within 5%, beyond the rounding of the four end edges over the counts.
 
 # Arguments
 - `camera`: Camera object (IdealCamera or SCMOSCamera)
@@ -227,8 +231,8 @@ function get_pixel_size(camera::AbstractCamera)
     x = axis_pitch(camera.pixel_edges_x)
     y = axis_pitch(camera.pixel_edges_y)
     x !== nothing && y !== nothing &&
-        abs(x.pitch - y.pitch) <= 1e-4 * max(x.pitch, y.pitch) + x.uncertainty + y.uncertainty ||
-        throw(ArgumentError("psf_sigma requires uniform square pixels (relative tolerance 1e-4); " *
+        abs(x.pitch - y.pitch) <= 0.05 * max(x.pitch, y.pitch) + x.uncertainty + y.uncertainty ||
+        throw(ArgumentError("psf_sigma requires uniform square pixels (to within 5%); " *
             "this camera can use sigma_small/sigma_large in pixels"))
     return x.pitch
 end
@@ -237,7 +241,7 @@ end
     axis_pitch(edges) -> Union{NamedTuple, Nothing}
 
 One axis's pitch, its span over its pixel count in Float64, and that pitch's uncertainty from
-the rounding of the two end edges; `nothing` if a width is not positive or not within 1e-4 of
+the rounding of the two end edges; `nothing` if a width is not positive or not within 5% of
 the pitch beyond the rounding of its own two edges (see `get_pixel_size`).
 """
 function axis_pitch(edges)
@@ -252,7 +256,7 @@ function axis_pitch(edges)
     isfinite(pitch) && pitch > 0 || return nothing
     for i in 1:n
         width = values[i + 1] - values[i]
-        width > 0 && abs(width - pitch) <= 1e-4 * pitch + ulps[i] + ulps[i + 1] || return nothing
+        width > 0 && abs(width - pitch) <= 0.05 * pitch + ulps[i] + ulps[i + 1] || return nothing
     end
     return (pitch=pitch, uncertainty=(ulps[1] + ulps[end]) / n)
 end
@@ -336,7 +340,7 @@ keyword arguments rather than constructing this directly.
 # Primary Interface (Recommended)
 - `psf_sigma::Real`: PSF sigma in microns (physical units, e.g., 0.13 for 130nm PSF)
   Requires camera to be provided for pixel size conversion.
-- `min_photons::Union{Real,Nothing}`: Positive finite photon threshold. Defaults to
+- `min_photons::Union{Real,Nothing}`: Photon threshold, finite and >= 0. Defaults to
   `nothing`; requires `psf_sigma`. With `psf_sigma`, omission uses 500.0. A noise-free,
   pixel-integrated Gaussian centered on a pixel just reaches the threshold at this
   photon count. See `BoxerConfig` for subpixel-position effects.
@@ -404,8 +408,7 @@ mutable struct GetBoxesArgs
             minval=something(minval, 0.0), boxsize, overlap, backend,
             auto_timeout, gpu_timeout, on_wait)
         detect_in_photons = camera isa SCMOSCamera && psf_sigma !== nothing
-        camera isa SCMOSCamera && validate_scmos_calibration(camera;
-            require_offset=detect_in_photons)
+        camera isa SCMOSCamera && validate_scmos_calibration(camera; photons=detect_in_photons)
         # Determine which interface is being used
         if psf_sigma !== nothing
             # PSF-aware detection (recommended)
@@ -439,7 +442,7 @@ mutable struct GetBoxesArgs
             min_val = photons_to_dog_threshold(min_photons, psf_sigma_pixels;
                 effective_gain=1.0f0, variance_weighted=camera isa SCMOSCamera)
         end
-        isfinite(min_val) || throw(ArgumentError("minval=$min_val must remain finite in Float32"))
+        min_val < Inf32 || throw(ArgumentError("minval=$min_val must remain below Inf in Float32"))
 
         # use_gpu is determined later in _getboxes_impl based on backend and memory availability
         initial_use_gpu = backend != :cpu
@@ -466,18 +469,23 @@ function check_psf_width(σ::Float32, psf_sigma, camera)
     return nothing
 end
 
-"""Reject sCMOS calibration values that make inverse-variance filtering undefined."""
-function validate_scmos_calibration(camera::SCMOSCamera; require_offset::Bool=false)
+"""
+Reject sCMOS calibration values that make inverse-variance filtering undefined. The offset and the
+quantum efficiency matter only for detection in photons. An infinite read noise in a map marks a pixel
+to leave out: it gets no weight.
+"""
+function validate_scmos_calibration(camera::SCMOSCamera; photons::Bool=false)
     n_pixels = (length(camera.pixel_edges_y) - 1) * (length(camera.pixel_edges_x) - 1)
-    for field in (:readnoise, :gain, :qe)
+    for field in (photons ? (:readnoise, :gain, :qe) : (:readnoise, :gain))
         value = getproperty(camera, field)
-        invalid(x) = !isfinite(x) || x <= 0
+        left_out = field === :readnoise && value isa AbstractArray && any(isfinite, value)
+        invalid(x) = !(x > 0) || (isinf(x) && !left_out)
         affected = value isa Real ? (invalid(value) ? n_pixels : 0) : count(invalid, value)
         affected == 0 || throw(ArgumentError(
             "$field has $affected affected pixels; values must be finite and positive (> 0). " *
             "A noise-free readout should use an IdealCamera with the image in photons."))
     end
-    if require_offset
+    if photons
         offset = camera.offset
         affected = offset isa Real ? (!isfinite(offset) ? n_pixels : 0) : count(!isfinite, offset)
         affected == 0 || throw(ArgumentError(
@@ -508,7 +516,7 @@ function get_variance_map(camera::IdealCamera{T}, imagesize::Tuple{Int,Int}; pho
 end
 
 function get_variance_map(camera::SCMOSCamera{T}, imagesize::Tuple{Int,Int}; photons::Bool=false) where T
-    validate_scmos_calibration(camera)
+    validate_scmos_calibration(camera; photons)
     # PSF-aware detection uses photons²; direct parameters retain ADU².
     divisor = photons ? camera.qe : camera.gain
     # Compute in the calibration's own arithmetic type, widened to at least Float32: Float16
@@ -527,7 +535,7 @@ end
 
 The variance map the sCMOS filter divides by: `get_variance_map`, unless a value is so far from 1
 that a weight `1 / variance` leaves Float32's range, where the filter gave NaN and no boxes (a
-readnoise of 1e-18 e⁻, or a region of the map at 1e20). Such values are limited to 1e-30 and
+readnoise of 1e-18 e⁻, or a region of the map at 1e20 or Inf). Such values are limited to 1e-30 and
 1e30, which leaves the weights of pixels with an ordinary read noise as they are. If every value is
 out of range, the map is rescaled to a median of 1: only the ratios of the weights matter.
 """

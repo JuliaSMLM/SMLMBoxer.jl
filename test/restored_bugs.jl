@@ -46,7 +46,8 @@ end
                 continue
             end
             affected = mapped ? 1 : 33 * 33
-            for psf_sigma in (nothing, 0.13)
+            field === :readnoise && mapped && bad == Inf && continue   # leaves the pixel out, below
+            for psf_sigma in (field === :qe ? (0.13,) : (nothing, 0.13))
                 argument_message(() -> getboxes(image, cam; psf_sigma, backend=:cpu),
                     string(field), string(affected), "IdealCamera", "photons")
             end
@@ -123,10 +124,10 @@ end
             (sigma_large=0.,), (sigma_large=NaN,), (sigma_large=Inf,),
             (sigma_small=2.,sigma_large=2.), (sigma_small=3.,sigma_large=2.),
             (psf_sigma=0.,), (psf_sigma=-1.,), (psf_sigma=NaN,), (psf_sigma=Inf,),
-            (psf_sigma=0.13,min_photons=0.), (psf_sigma=0.13,min_photons=-1.),
+            (psf_sigma=0.13,min_photons=-1.),
             (psf_sigma=0.13,min_photons=NaN,), (psf_sigma=0.13,min_photons=Inf,),
-            (minval=NaN,), (minval=Inf,), (minval=-Inf,), (boxsize=0,), (boxsize=-1,),
-            (overlap=-1.,), (overlap=NaN,), (overlap=Inf,), (backend=:wrong,),
+            (minval=NaN,), (minval=Inf,), (boxsize=0,), (boxsize=-1,),
+            (overlap=NaN,), (overlap=Inf,), (backend=:wrong,),
             (auto_timeout=-1.,), (auto_timeout=NaN,), (gpu_timeout=-1.,), (gpu_timeout=NaN,),
             (on_wait=42,),
         ]
@@ -152,8 +153,8 @@ end
         unequal_edges = copy(edges); unequal_edges[18:end] .+= 0.01
         unequal = IdealCamera(unequal_edges, edges)
         # Widths close to the first x pixel can still differ from each other by > tolerance.
-        opposite_errors = IdealCamera(vcat(0., cumsum(vcat(0.1, fill(0.100009, 32)))),
-            collect(0:33) .* 0.099991)
+        opposite_errors = IdealCamera(vcat(0., cumsum(vcat(0.1, fill(0.104, 32)))),
+            collect(0:33) .* 0.096)
         for cam in (rectangular, unequal,
                     opposite_errors,
                     SCMOSCamera(edges, 2 .* edges; readnoise=1.))
@@ -162,9 +163,12 @@ end
             # Direct parameters remain available on the same camera and input.
             @test length(first(getboxes(image, cam; minval=1, backend=:cpu))) == 1
         end
-        for factor in (1., 1. + 5e-5)
+        # Pixel sizes measured along x and y may differ by a few percent; the x size is used.
+        square, _ = getboxes(image, camera; psf_sigma=0.13, backend=:cpu)
+        for factor in (1., 1. + 5e-5, 1.003, 0.96)
             cam = IdealCamera(edges, factor .* edges)
-            @test length(first(getboxes(image, cam; psf_sigma=0.13, backend=:cpu))) == 1
+            rois, _ = getboxes(image, cam; psf_sigma=0.13, backend=:cpu)
+            @test rois.data == square.data && rois.x_corners == square.x_corners && rois.y_corners == square.y_corners
         end
         # Uniform cameras stored in Float32: rounding of the stored edges alone makes widths of a
         # 2048-pixel camera differ by more than 1e-4 relative; they are uniform and are accepted.
@@ -195,20 +199,56 @@ end
             @test SMLMBoxer.get_pixel_size(cam) ≈ cam.pixel_edges_x[2] - cam.pixel_edges_x[1] rtol=1e-6
         end
         # Edge rounding is allowed per pixel and per axis only: pixels that differ between x and
-        # y, a width more than 1e-4 from its axis's pitch, and a backward edge are refused.
-        for cam in (IdealCamera(2048, 2048, (0.1f0, 0.10002f0)),
-                    SCMOSCamera(2048, 2048, (0.1f0, 0.10002f0), 1.6f0),
+        # y, a width more than 5% from its axis's pitch, and a backward edge are refused.
+        for cam in (IdealCamera(2048, 2048, (0.1f0, 0.106f0)),
+                    SCMOSCamera(2048, 2048, (0.1f0, 0.106f0), 1.6f0),
                     IdealCamera(1024, 1024, (Float16(0.0625), Float16(0.125))),
-                    IdealCamera(vcat(0., cumsum(repeat([0.099985, 0.100015], 4))), collect(0:8) .* 0.1),
+                    IdealCamera(vcat(0., cumsum(repeat([0.094, 0.106], 4))), collect(0:8) .* 0.1),
                     IdealCamera(Float16[1024, 1025, 1024, 1025, 1026, 1027, 1028, 1029],
                                 Float16[1024, 1025, 1024, 1025, 1026, 1027, 1028, 1029]))
             argument_message(() -> SMLMBoxer.get_pixel_size(cam), "square")
         end
         # The rounding allowance is each width's own edges, not the largest edge's: a first width
-        # 2e-4 too wide near the origin is refused although the far edges round by more.
-        wide_first = Float32.(0:2048) .* 0.1f0
-        wide_first[2] = 0.10002f0
+        # 6% too wide near the origin is refused although Float16 rounds the far edges by more.
+        wide_first = Float16.((0:200) .* 0.1)
+        wide_first[2] = Float16(0.106)
         argument_message(() -> SMLMBoxer.get_pixel_size(IdealCamera(wide_first, wide_first)), "square")
+    end
+
+    @testset "What worked in 0.4.0 still works" begin
+        same(a, b) = a.data == b.data && a.x_corners == b.x_corners && a.y_corners == b.y_corners
+        boxes(im, cam; kw...) = first(getboxes(im, cam; backend=:cpu, kw...))
+        # psf_sigma overrides the direct settings, whatever they are.
+        plain = boxes(image, camera; psf_sigma=0.13)
+        @test length(plain) == 1
+        for kw in ((sigma_small=2.,), (sigma_large=1.,), (minval=-Inf,), (sigma_small=NaN, minval=NaN))
+            @test same(boxes(image, camera; psf_sigma=0.13, kw...), plain)
+            @test same(first(getboxes(image, camera, BoxerConfig(; psf_sigma=0.13, backend=:cpu, kw...))), plain)
+        end
+        # No threshold, and a wider search window than the box.
+        noisy = image .+ randn(MersenneTwister(4), Float32, size(image))
+        everything = boxes(noisy, camera; psf_sigma=0.13, min_photons=0)
+        @test length(everything) > 10
+        @test same(everything, boxes(noisy, camera; psf_sigma=0.13, min_photons=1e-9))
+        @test same(boxes(noisy, camera; minval=-Inf), boxes(noisy, camera; minval=-1e30))
+        apart = boxes(noisy, camera; minval=0, overlap=-6)
+        @test 1 < length(apart) < length(boxes(noisy, camera; minval=0, overlap=0))
+        # Corners of boxes at the border are moved inward, so only the others tell the distance.
+        inner = [(x, y) for (x, y) in zip(apart.x_corners, apart.y_corners) if 1 < x < 27 && 1 < y < 27]
+        @test length(inner) > 1
+        @test all(maximum(abs.(inner[i] .- inner[j])) >= 7 for i in eachindex(inner) for j in 1:i-1)
+        # An infinite read noise leaves a pixel out, also at the spot's center; the direct interface
+        # does not use the quantum efficiency.
+        for at in ((17, 17), (2, 2))
+            noise = ones(33, 33); noise[at...] = Inf
+            cam = SCMOSCamera(33, 33, 0.1, noise)
+            for kw in ((psf_sigma=0.13,), (sigma_small=1.3, sigma_large=2.6, minval=20))
+                @test only(boxes(image, cam; kw...).x_corners) in 13:15
+            end
+        end
+        argument_message(() -> boxes(image, SCMOSCamera(33, 33, 0.1, fill(Inf, 33, 33)); psf_sigma=0.13), "readnoise", "1089")
+        qe = ones(33, 33); qe[17, 17] = 0
+        @test length(boxes(image, SCMOSCamera(33, 33, 0.1, 1.; qe); sigma_small=1.3, sigma_large=2.6, minval=20)) == 1
     end
 
     @testset "Low-precision sCMOS calibration does not overflow the variance" begin

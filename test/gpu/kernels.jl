@@ -1,4 +1,4 @@
-using Test, SMLMBoxer, CUDA, Random, NNlib, KernelAbstractions
+using Test, SMLMBoxer, SMLMData, CUDA, Random, NNlib, KernelAbstractions
 
 @testset "GPU kernels match the CPU" begin
     # The GPU DoG conv and maxpool are KernelAbstractions kernels (no cuDNN); compare
@@ -98,4 +98,21 @@ end
         filtered_cpu[interior, interior, :, :]; atol = 1f-4, rtol = 0))
     @test all(isapprox.(filtered_gpu[border], filtered_cpu[border]; atol = 1f-4, rtol = 0))
     @test filtered_gpu[interior, interior, :, :] == original_gpu[interior, interior, :, :]
+end
+
+@testset "The sCMOS filter gives the same on the GPU and the CPU, with maps" begin
+    rng = MersenneTwister(43); n = 64
+    readnoise = 1.5f0 .* exp.(0.35f0 .* randn(rng, Float32, n, n))
+    readnoise[20, 30] = 20; readnoise[40, 41] = Inf32
+    camera = SCMOSCamera(n, n, 0.1f0, readnoise; offset = 100 .+ 3 .* randn(rng, Float32, n, n),
+        gain = 0.5f0 .* (1 .+ 0.05f0 .* randn(rng, Float32, n, n)), qe = 0.7f0 .+ 0.1f0 .* rand(rng, Float32, n, n))
+    adu = 120 .+ 5 .* randn(rng, Float32, n, n, 3)
+    x = SMLMBoxer.reshape_for_flux(adu)
+    for settings in ((psf_sigma = 0.13,), (sigma_small = 0.7, sigma_large = 2.6))
+        args = SMLMBoxer.GetBoxesArgs(; imagestack = adu, camera, backend = :cpu, settings...)
+        cpu = SMLMBoxer.dog_filter(x, args; use_gpu = false)
+        gpu = Array(SMLMBoxer.dog_filter(x, args; use_gpu = true))
+        @test maximum(abs, cpu) > 1
+        @test maximum(abs, gpu .- cpu) < 1f-3        # of averages near 40 photons or 120 counts
+    end
 end

@@ -215,7 +215,7 @@ end
 Return free memory in bytes on GPU `i`, a 0-based CUDA ordinal, from CUDA. Activates the
 device (creating its context if needed) for the query and restores the previous device.
 """
-cuda_free_memory(i::Integer) = CUDA.device!(CUDA.free_memory, i)
+cuda_free_memory(i::Integer) = on_device(CUDA.free_memory, i)
 
 """
     gpu_free_memory(i) -> Int

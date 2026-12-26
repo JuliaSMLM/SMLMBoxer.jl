@@ -99,17 +99,17 @@ field or pixels at fault:
 - Images are 2D or 3D `(rows, cols, frames)`, at least `boxsize` in each image dimension, and
   free of NaN and Inf (integer images skip that scan). A stack of zero frames returns an empty
   `ROIBatch`.
-- An `SCMOSCamera` needs finite, positive `readnoise`, `gain` and `qe`, scalar or per pixel.
+- An `SCMOSCamera` needs finite, positive `readnoise` and `gain`, and `qe` with `psf_sigma`, scalar or per pixel.
   For a noise-free readout, use an `IdealCamera` with the image in photons. In a read-noise map, a
-  large value (1e4 to 1e6 e⁻) makes the filter nearly ignore a bad pixel or a small cluster; a very small
+  large value (1e4 to 1e6 e⁻, or `Inf`) makes the filter nearly ignore a bad pixel or a small cluster; a very small
   one gives it nearly all the weight and hides the spots around it. A bad region as wide as the
   filter (about 7 times the PSF sigma) can still give boxes: drop those after the call.
 - `psf_sigma` must be in the unit of the camera's pixel edges. A PSF below 0.09 or above 100 pixels
   raises, and one below 0.3 pixel warns.
 - `min_photons` needs `psf_sigma` (with `psf_sigma` alone, 500 is used), and `psf_sigma` needs a
-  camera with square pixels of one size. Other cameras use `sigma_small`/`sigma_large` in pixels.
-- Parameters: `0 < sigma_small < sigma_large`, positive `psf_sigma` and `min_photons`, finite
-  `minval`, `boxsize >= 1`, `overlap >= 0`, `backend` in `:cpu`, `:gpu`, `:auto`, timeouts
+  camera with square pixels of one size, to within 5%. Other cameras use `sigma_small`/`sigma_large` in pixels.
+- Parameters: `psf_sigma > 0` and `min_photons >= 0`, or without `psf_sigma`
+  `0 < sigma_small < sigma_large` and `minval` below Inf; `boxsize >= 1`, finite `overlap`, `backend` in `:cpu`, `:gpu`, `:auto`, timeouts
   `>= 0`.
 
 With an `SCMOSCamera`, the PSF-aware path detects in photons per pixel,

@@ -27,8 +27,8 @@ ROI batch with location tracking and processing metadata.
   `ArgumentError`, as `psf_sigma` and the camera are most likely in different units. Below 0.3
   pixel a warning gives the width in pixels.
   **Requires a camera with uniform square pixels**
-  (relative tolerance 1e-4); otherwise use sigma_small/sigma_large in pixels.
-- `min_photons::Union{Real,Nothing}`: Positive finite minimum total photons. Defaults to
+  (to within 5%; the x pixel size is used); otherwise use sigma_small/sigma_large in pixels.
+- `min_photons::Union{Real,Nothing}`: Minimum total photons, finite and >= 0. Defaults to
   `nothing`; requires `psf_sigma`. With `psf_sigma`, omission uses 500.0.
   For sCMOS, each pixel is converted to photons before detection; the threshold
   uses effective gain 1. ROI data is still cut from the supplied ADU image.
@@ -41,17 +41,17 @@ ROI batch with location tracking and processing metadata.
 
 ## Advanced Interface (Direct Control)
 For expert users who want direct control over filter parameters:
-Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be finite.
+Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be below Inf.
 
 - `sigma_small::Real`: Small Gaussian sigma in pixels (default: 1.0).
 - `sigma_large::Real`: Large Gaussian sigma in pixels (default: 2.0).
 - `minval::Real`: DoG filter intensity threshold, in the image's units (default: 0.0, which keeps the
   local maxima of the noise too: hundreds of boxes per 128 × 128 frame of background alone).
 
-Note: If `psf_sigma` is provided, it overrides sigma_small/sigma_large/minval.
+Note: If `psf_sigma` is provided, it overrides sigma_small/sigma_large/minval, which are then not checked.
 
 ## Other Parameters
-`boxsize >= 1`; `overlap` must be finite and >= 0. Timeouts must be >= 0 (Inf allowed).
+`boxsize >= 1`; `overlap` must be finite. Timeouts must be >= 0 (Inf allowed).
 Invalid parameter values raise `ArgumentError` naming the field and value.
 
 - `boxsize::Int`: ROI size in pixels, odd or even (default: 7).
@@ -120,9 +120,9 @@ When using the PSF-aware interface with `psf_sigma` (in microns):
 ## Variance-Weighted Filtering (sCMOS)
 
 When an SCMOSCamera is provided, the package uses **variance-weighted filtering** based on the
-SMITE algorithm. Every readnoise, gain and qe value must be finite and > 0, including
-maps; otherwise `ArgumentError` names the field and affected pixel count. A noise-free
-readout should use an IdealCamera with the image in photons.
+SMITE algorithm. Every readnoise and gain value, and with `psf_sigma` every qe value, must be finite
+and > 0, including maps; otherwise `ArgumentError` names the field and affected pixel count. `Inf` in a
+read-noise map leaves that pixel out. A noise-free readout should use an IdealCamera with the image in photons.
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
 photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
 in photons². Offset, gain and QE may each be scalar or maps; offset must be finite
