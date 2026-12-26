@@ -16,8 +16,7 @@ give boxes: drop those after the call.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
 photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
-in photons². Offset, gain and QE may each be scalar or maps; offset must be finite
-when this conversion is used. The threshold uses effective gain 1 and the
+in photons². Offset, gain and QE may each be scalar or maps. The threshold uses effective gain 1 and the
 variance-weighted reference response to `min_photons` photons (uniform variance).
 Conversion runs on an owned batch copy on its device. ROI pixels are still cut
 from the caller's ADU image and retain the supplied camera and coordinate convention.
@@ -408,7 +407,12 @@ mutable struct GetBoxesArgs
             minval=something(minval, 0.0), boxsize, overlap, backend,
             auto_timeout, gpu_timeout, on_wait)
         detect_in_photons = camera isa SCMOSCamera && psf_sigma !== nothing
-        camera isa SCMOSCamera && validate_scmos_calibration(camera; photons=detect_in_photons)
+        if camera isa SCMOSCamera
+            dead = validate_scmos_calibration(camera; photons=detect_in_photons)
+            dead === nothing || @info("$(count(dead)) of $(length(dead)) camera pixels are left out of " *
+                "the detection: their gain is not finite and positive, their offset is not finite, or " *
+                "their readnoise is infinite", maxlog=1, _id=objectid(camera))    # once per camera
+        end
         # Determine which interface is being used
         if psf_sigma !== nothing
             # PSF-aware detection (recommended)
@@ -470,28 +474,42 @@ function check_psf_width(σ::Float32, psf_sigma, camera)
 end
 
 """
-Reject sCMOS calibration values that make inverse-variance filtering undefined. The offset and the
-quantum efficiency matter only for detection in photons. An infinite read noise in a map marks a pixel
-to leave out: it gets no weight.
+    dead_pixels(camera::SCMOSCamera) -> Union{Nothing,BitMatrix}
+
+The pixels that detection leaves out, or `nothing` without any: those whose gain is not finite and
+positive or whose offset is not finite, which a GaussMLE fit leaves out too, and those whose read noise
+is infinite. A camera without any other pixel raises `ArgumentError`.
+"""
+function dead_pixels(camera::SCMOSCamera)
+    # Most cameras have none: a reduction over each map is several times faster than building the mask.
+    mapreduce(is_positive_finite, &, camera.gain) && mapreduce(isfinite, &, camera.offset) &&
+        mapreduce(!=(Inf), &, camera.readnoise) && return nothing
+    isdead(readnoise, offset, gain) = !is_positive_finite(gain) || !isfinite(offset) || readnoise == Inf
+    dead = isdead.(camera.readnoise, camera.offset, camera.gain)    # one Bool if all are one number
+    all(dead) && throw(ArgumentError("the SCMOSCamera has no usable pixel: detection needs a finite " *
+        "and positive gain, a finite offset and a finite readnoise"))
+    return dead
+end
+
+is_positive_finite(x) = (0 < x) & (x < Inf)
+
+"""
+Reject sCMOS calibration values that make inverse-variance filtering undefined at a pixel that is not
+dead (`dead_pixels`). The quantum efficiency matters only for detection in photons.
 """
 function validate_scmos_calibration(camera::SCMOSCamera; photons::Bool=false)
-    n_pixels = (length(camera.pixel_edges_y) - 1) * (length(camera.pixel_edges_x) - 1)
-    for field in (photons ? (:readnoise, :gain, :qe) : (:readnoise, :gain))
+    dead = dead_pixels(camera)
+    for field in (photons ? (:readnoise, :qe) : (:readnoise,))
         value = getproperty(camera, field)
-        left_out = field === :readnoise && value isa AbstractArray && any(isfinite, value)
-        invalid(x) = !(x > 0) || (isinf(x) && !left_out)
-        affected = value isa Real ? (invalid(value) ? n_pixels : 0) : count(invalid, value)
+        mapreduce(is_positive_finite, &, value) && continue
+        bad = .!is_positive_finite.(value)
+        dead === nothing || (bad = bad .& .!dead)
+        affected = bad isa Bool ? bad * prod(length.((camera.pixel_edges_x, camera.pixel_edges_y)) .- 1) : count(bad)
         affected == 0 || throw(ArgumentError(
             "$field has $affected affected pixels; values must be finite and positive (> 0). " *
             "A noise-free readout should use an IdealCamera with the image in photons."))
     end
-    if photons
-        offset = camera.offset
-        affected = offset isa Real ? (!isfinite(offset) ? n_pixels : 0) : count(!isfinite, offset)
-        affected == 0 || throw(ArgumentError(
-            "offset has $affected affected pixels; values must be finite for photon conversion"))
-    end
-    return nothing
+    return dead
 end
 
 """
@@ -516,7 +534,6 @@ function get_variance_map(camera::IdealCamera{T}, imagesize::Tuple{Int,Int}; pho
 end
 
 function get_variance_map(camera::SCMOSCamera{T}, imagesize::Tuple{Int,Int}; photons::Bool=false) where T
-    validate_scmos_calibration(camera; photons)
     # PSF-aware detection uses photons²; direct parameters retain ADU².
     divisor = photons ? camera.qe : camera.gain
     # Compute in the calibration's own arithmetic type, widened to at least Float32: Float16
@@ -535,19 +552,26 @@ end
 
 The variance map the sCMOS filter divides by: `get_variance_map`, unless a value is so far from 1
 that a weight `1 / variance` leaves Float32's range, where the filter gave NaN and no boxes (a
-readnoise of 1e-18 e⁻, or a region of the map at 1e20 or Inf). Such values are limited to 1e-30 and
+readnoise of 1e-18 e⁻, or a region of the map at 1e20). Such values are limited to 1e-30 and
 1e30, which leaves the weights of pixels with an ordinary read noise as they are. If every value is
 out of range, the map is rescaled to a median of 1: only the ratios of the weights matter.
+Dead pixels (`dead_pixels`) get `Inf`, the weight 0.
 """
 function get_weighting_variance(camera::SCMOSCamera, imagesize::Tuple{Int,Int}; photons::Bool=false)
     variance = get_variance_map(camera, imagesize; photons)
+    dead = dead_pixels(camera)
+    live = dead === nothing ? variance : view(variance, .!dead)
     usable(v) = 1f-30 <= v < Inf32
-    all(usable, variance) && return variance
-    any(usable, variance) && return clamp.(variance, 1f-30, 1f30)
-    noise = Float64.(camera.readnoise) ./ Float64.(photons ? camera.qe : camera.gain)
-    noise isa Real && return ones(Float32, imagesize)
-    median = partialsort(vec(noise), cld(length(noise), 2))
-    return Float32.(clamp.((noise ./ median).^2, 1e-24, 1e24))
+    if !any(usable, live)
+        noise = Float64.(camera.readnoise) ./ Float64.(photons ? camera.qe : camera.gain) .* ones(imagesize)
+        noise = dead === nothing ? noise : noise[.!dead]
+        median = partialsort(vec(noise), cld(length(noise), 2))
+        live .= clamp.((noise ./ median).^2, 1e-24, 1e24)
+    elseif !all(usable, live)
+        live .= clamp.(live, 1f-30, 1f30)
+    end
+    dead === nothing || (variance[dead] .= Inf32)
+    return variance
 end
 
 """

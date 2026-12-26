@@ -46,7 +46,11 @@ end
                 continue
             end
             affected = mapped ? 1 : 33 * 33
-            field === :readnoise && mapped && bad == Inf && continue   # leaves the pixel out, below
+            # A pixel without a usable gain, or with an infinite read noise, is dead (test/scmos.jl).
+            if field === :gain || (field === :readnoise && bad == Inf)
+                mapped || argument_message(() -> getboxes(image, cam; psf_sigma=0.13, backend=:cpu), "no usable pixel", "gain")
+                continue
+            end
             for psf_sigma in (field === :qe ? (0.13,) : (nothing, 0.13))
                 argument_message(() -> getboxes(image, cam; psf_sigma, backend=:cpu),
                     string(field), string(affected), "IdealCamera", "photons")
@@ -246,7 +250,7 @@ end
                 @test only(boxes(image, cam; kw...).x_corners) in 13:15
             end
         end
-        argument_message(() -> boxes(image, SCMOSCamera(33, 33, 0.1, fill(Inf, 33, 33)); psf_sigma=0.13), "readnoise", "1089")
+        argument_message(() -> boxes(image, SCMOSCamera(33, 33, 0.1, fill(Inf, 33, 33)); psf_sigma=0.13), "no usable pixel", "readnoise")
         qe = ones(33, 33); qe[17, 17] = 0
         @test length(boxes(image, SCMOSCamera(33, 33, 0.1, 1.; qe); sigma_small=1.3, sigma_large=2.6, minval=20)) == 1
     end

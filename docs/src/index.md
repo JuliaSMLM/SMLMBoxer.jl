@@ -123,7 +123,7 @@ The `getboxes()` function implements a multi-stage blob detection pipeline:
 2. **Variance Weighting (sCMOS)**: PSF-aware detection converts ADU per pixel to photons
    using `(adu - offset) * gain / qe` and uses variance `(readnoise / qe)^2` in photons².
    Direct parameters retain the image units and variance `(readnoise / gain)^2` in ADU².
-   Calibration can be scalar or mapped; offset must be finite when used. ROI pixels
+   Calibration can be scalar or mapped. A pixel with a gain of 0 or `NaN` is dead and left out. ROI pixels
    still come from the caller's ADU image. With either interface:
    - Low-noise pixels receive high weight (strong influence)
    - High-noise pixels receive low weight (reduced false positives)

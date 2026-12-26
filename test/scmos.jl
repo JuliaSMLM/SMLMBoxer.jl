@@ -106,24 +106,58 @@ end
     end
 end
 
-@testset "Item 1 extension: finite offset when photon conversion uses it" begin
-    image = ones(Float32, 33, 65)
-    for bad in (NaN, Inf, -Inf), mapped in (false, true)
-        offset = mapped ? zeros(33, 65) : bad
-        mapped && (offset[17, 17] = bad)
-        camera = SCMOSCamera(65, 33, 0.1, 1.6; offset)
-        err = try
-            getboxes(image, camera; psf_sigma=0.13, backend=:cpu)
-            nothing
-        catch e
-            e
+@testset "Dead pixels are left out of the detection" begin
+    # The pixels a GaussMLE fit leaves out: a gain of 0, negative or not finite, an offset not finite.
+    n = 33
+    background = 10 .+ 3 .* randn(MersenneTwister(5), n, n)
+    molecule = [2000 / (2pi * 1.3^2) * exp(-((r - 17)^2 + (c - 17)^2) / (2 * 1.3^2)) for r in 1:n, c in 1:n]
+    calibration() = (readnoise=fill(1.5, n, n), offset=fill(100.0, n, n), gain=fill(0.5, n, n), qe=fill(0.8, n, n))
+    scmos(c) = SCMOSCamera(n, n, 0.1, c.readnoise; c.offset, c.gain, c.qe)
+    counts(photons, dead, recorded) = (im = Float32.(photons .* 0.8 ./ 0.5 .+ 100); view(im, dead...) .= recorded; im)
+    find(im, camera; kw...) = (b = first(getboxes(im, camera; backend=:cpu, kw...)); tuple.(b.y_corners .+ 3, b.x_corners .+ 3))
+    photon_way, direct_way = (psf_sigma=0.13, min_photons=500), (sigma_small=1.3, sigma_large=2.6, minval=60)
+
+    @testset "$field = $bad" for (field, bad) in ((:gain, 0.0), (:gain, NaN), (:gain, -0.5), (:gain, Inf),
+            (:offset, NaN), (:offset, -Inf), (:readnoise, Inf))
+        c = calibration(); c[field][17, 18] = bad
+        for kw in (photon_way, direct_way), recorded in (0, 100, 65535)
+            # Beside the center of a molecule: its box stays, within a pixel, and is the only one.
+            boxes = find(counts(background .+ molecule, (17, 18), recorded), scmos(c); kw...)
+            @test length(boxes) == 1 && maximum(abs.(only(boxes) .- (17, 17))) <= 1
+            @test isempty(find(counts(background, (17, 18), recorded), scmos(c); kw...))
         end
-        @test err isa ArgumentError
-        @test occursin("offset", sprint(showerror, err))
-        @test occursin(string(mapped ? 1 : 33*65), sprint(showerror, err))
-        @test occursin("finite", sprint(showerror, err))
-        # The direct interface does not consume the offset.
-        @test first(getboxes(image, camera; minval=1., backend=:cpu)) isa ROIBatch
+        # Marking it matters: the same pixel, bright and not marked, gives a box of its own.
+        @test !isempty(find(counts(background, (17, 18), 65535), scmos(calibration()); photon_way...))
+        # What the other maps say at a dead pixel does not matter.
+        c.qe[17, 18] = 0; field === :readnoise || (c.readnoise[17, 18] = NaN)
+        @test length(find(counts(background .+ molecule, (17, 18), 0), scmos(c); photon_way...)) == 1
+    end
+
+    # A dead region wider than the filter's windows gives no box, whatever it recorded.
+    c = calibration(); region = (6:28, 6:28); c.gain[region...] .= 0
+    stripes = 100 .+ 60000 .* (isodd.(6:28) .& isodd.((6:28)'))
+    for kw in (photon_way, direct_way)
+        @test isempty(find(counts(background, region, stripes), scmos(c); kw...))
+    end
+    everywhere = find(counts(background, region, stripes), scmos(c); direct_way..., minval=-Inf)
+    @test !isempty(everywhere) && !any(p -> all(in(10:24), p), everywhere)
+
+    # The number of dead pixels is named once per camera.
+    camera = scmos(c); im = counts(background, region, 0)
+    logger = Test.TestLogger()
+    Base.CoreLogging.with_logger(logger) do
+        find(im, camera; photon_way...); find(im, camera; direct_way...)
+    end
+    @test count(l -> occursin("529 of 1089 camera pixels are left out", l.message), logger.logs) == 1
+    @test_logs find(im, scmos(calibration()); photon_way...)
+
+    # A camera in which nothing is left is refused.
+    for (field, bad) in ((:gain, 0.0), (:gain, NaN), (:offset, NaN), (:offset, Inf)), mapped in (false, true),
+            kw in (photon_way, direct_way)
+        value = mapped ? fill(bad, n, n) : bad
+        camera = scmos(merge(calibration(), NamedTuple{(field,)}((value,))))
+        err = try find(im, camera; kw...) catch e e end
+        @test err isa ArgumentError && occursin("no usable pixel", sprint(showerror, err))
     end
 end
 

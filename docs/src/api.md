@@ -11,15 +11,16 @@ dimension at least `boxsize`. Unsupported dimensions and undersized images raise
 and `BoxesInfo` (CPU, zero batches). NaN/Inf pixels raise `ArgumentError` with the
 count and first `(row, col, frame)`, including under `:auto`; integers skip the scan.
 
-`SCMOSCamera` requires every `readnoise` and `gain` value, and with `psf_sigma` every `qe` value, to be
-finite and strictly positive, including maps. Errors name the field and affected pixel count. `Inf` in a
-read-noise map leaves that pixel out.
+A pixel of an `SCMOSCamera` whose `gain` is not finite and positive, or whose `offset` is not finite, is
+dead: it gets no weight in the filter and gives no box, as a GaussMLE fit leaves it out. Mark a dead pixel
+with a gain of 0 or `NaN`. Their number is named once per camera; a camera with nothing else raises
+`ArgumentError`. At every other pixel `readnoise`, and with `psf_sigma` `qe`, must be finite and strictly
+positive. Errors name the field and affected pixel count.
 A noise-free readout should use `IdealCamera` with the image in photons.
 
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
 photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
-in photons². Offset, gain and QE may each be scalar or maps; offset must be finite
-when this conversion is used. The threshold uses effective gain 1 and the
+in photons². Offset, gain and QE may each be scalar or maps. The threshold uses effective gain 1 and the
 variance-weighted reference response to `min_photons` photons (uniform variance).
 Conversion runs on an owned batch copy on its device. ROI pixels are still cut
 from the caller's ADU image and retain the supplied camera and coordinate convention.

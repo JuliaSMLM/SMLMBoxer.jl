@@ -99,11 +99,13 @@ field or pixels at fault:
 - Images are 2D or 3D `(rows, cols, frames)`, at least `boxsize` in each image dimension, and
   free of NaN and Inf (integer images skip that scan). A stack of zero frames returns an empty
   `ROIBatch`.
-- An `SCMOSCamera` needs finite, positive `readnoise` and `gain`, and `qe` with `psf_sigma`, scalar or per pixel.
-  For a noise-free readout, use an `IdealCamera` with the image in photons. In a read-noise map, a
-  large value (1e4 to 1e6 e⁻, or `Inf`) makes the filter nearly ignore a bad pixel or a small cluster; a very small
-  one gives it nearly all the weight and hides the spots around it. A bad region as wide as the
-  filter (about 7 times the PSF sigma) can still give boxes: drop those after the call.
+- An `SCMOSCamera` needs a finite, positive `readnoise`, and `qe` with `psf_sigma`, scalar or per pixel.
+  For a noise-free readout, use an `IdealCamera` with the image in photons.
+- Mark a dead or hot pixel of an `SCMOSCamera` in the gain map, with a gain of 0 or `NaN`. A pixel whose
+  gain is not finite and positive, or whose offset is not finite, gets no weight in the filter and gives
+  no box, whatever it recorded and however many lie together; a GaussMLE fit leaves the same pixels out.
+  Their number is named once per camera. A camera without any other pixel raises. The image itself must
+  still be free of NaN there.
 - `psf_sigma` must be in the unit of the camera's pixel edges. A PSF below 0.09 or above 100 pixels
   raises, and one below 0.3 pixel warns.
 - `min_photons` needs `psf_sigma` (with `psf_sigma` alone, 500 is used), and `psf_sigma` needs a

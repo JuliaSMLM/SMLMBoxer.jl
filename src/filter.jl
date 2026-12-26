@@ -204,6 +204,12 @@ frames. If either image dimension is at most `2p`, every pixel is a border pixel
 end
 
 """
+The difference of the two weighted averages. Where every pixel of a window is dead there is no average
+(0 / 0): the result is below every threshold, so no box comes of it.
+"""
+weighted_difference(small::T, large::T) where T = (d = small - large; isnan(d) ? typemin(T) : d)
+
+"""
     dog_filter_variance_weighted(imagestack, sigma_small, sigma_large, args; use_gpu=args.use_gpu)
 
 Apply variance-weighted DoG filtering. PSF-aware sCMOS input is converted per pixel
@@ -267,7 +273,7 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
                                                     Float32(sigma_large), use_gpu)
 
         # Difference in place; ownership of the small result passes to the caller.
-        filtered_small .-= filtered_large
+        filtered_small .= weighted_difference.(filtered_small, filtered_large)
         completed = true
         return filtered_small
     finally
@@ -284,10 +290,16 @@ Scalar or map offset, gain and QE are supported. Calibration uploads are freed h
 the caller owns the input buffer and is responsible for its cleanup.
 """
 function convert_detection_to_photons!(input, camera::SCMOSCamera; use_gpu::Bool=false)
+    offset, gain, qe = camera.offset, camera.gain, camera.qe
+    dead = dead_pixels(camera)
+    if dead !== nothing    # they have no weight, but NaN times 0 is NaN: make them 0 photons
+        offset, gain, qe = map((offset, gain, qe), (0, 0, 1)) do value, harmless
+            ifelse.(dead, convert(eltype(value), harmless), value)
+        end
+    end
     offset_gpu = gain_gpu = qe_gpu = nothing
     completed = false
     try
-        offset, gain, qe = camera.offset, camera.gain, camera.qe
         if use_gpu && CUDA.functional()
             if offset isa AbstractArray
                 offset_gpu = CuArray(offset)
