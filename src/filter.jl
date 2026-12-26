@@ -67,22 +67,32 @@ function dog_kernel(sigma_small::Float32, sigma_large::Float32)
 end
 
 """
+    round_up_width(width) -> Int
+
+`width` in pixels, rounded up; one above a whole number by at most 1e-4 of its size counts as that
+number. Common pixel sizes and PSF widths fall on a whole number (8 × 0.13 µm / 0.08 µm = 13), and
+the rounding of a camera's edges, which depends on where the image was cropped, then put the width
+just above or below it: two crops of one movie were filtered with windows of different size.
+"""
+round_up_width(width::Float32) = ceil(Int, width * (1 - 1f-4))
+
+"""
     dog_kernel_pair(sigma_small, sigma_large)
 
 Return the two normalized Gaussian kernels used by `dog_kernel`, with the same odd size.
 """
 function dog_kernel_pair(sigma_small::Float32, sigma_large::Float32)
     minkernelsize = 3
-    kernelsize = max(minkernelsize, Int(ceil(sigma_large * 4)))
-    # Round up to nearest odd number for symmetry when using SamePad 
-    kernelsize = isodd(ceil(kernelsize)) ? ceil(kernelsize) : ceil(kernelsize) + 1
+    kernelsize = max(minkernelsize, round_up_width(sigma_large * 4))
+    # Round up to nearest odd number for symmetry when using SamePad
+    kernelsize = isodd(kernelsize) ? kernelsize : kernelsize + 1
     kernel_small = gaussian_2d(sigma_small, kernelsize)
     kernel_large = gaussian_2d(sigma_large, kernelsize)
     return kernel_small, kernel_large
 end
 
 """Half-width of the sCMOS Gaussian window, shared with photon calibration."""
-variance_gaussian_window(sigma::Float32) = ceil(Int, 3 * sigma)
+variance_gaussian_window(sigma::Float32) = round_up_width(3 * sigma)
 
 """
     dog_filter(imagestack, args; use_gpu=args.use_gpu)
@@ -194,6 +204,27 @@ frames. If either image dimension is at most `2p`, every pixel is a border pixel
 end
 
 """
+    supported_pixels(dead, sigma) -> BitMatrix
+
+The pixels where the average with the narrow Gaussian `sigma` can be trusted beside dead pixels: those
+whose live neighbors hold at least a quarter of its weight in the image. Deeper in a dead region the
+average is that of a few pixels at the window's rim, so a molecule beside the region gave its highest
+value inside it, and noise gave boxes there. Limits from 0.2 to 0.33 did the same on simulated molecules
+beside regions up to 9 pixels wide; at 0.5, molecules on 2 dead columns were lost.
+"""
+function supported_pixels(dead::AbstractMatrix{Bool}, sigma::Float32)
+    gaussian = window_gaussian(sigma, size(dead), Float32)
+    held(weight) = gaussian_sums!(similar(weight), similar(weight), weight, gaussian)
+    return held(Float32.(.!dead)) .>= 0.25f0 .* held(ones(Float32, size(dead)))
+end
+
+# One axis of the sCMOS filter's window. Offsets that reach past the whole image add nothing, however wide sigma is.
+function window_gaussian(sigma::Float32, imagesize, T)
+    reach = min(variance_gaussian_window(sigma), max(1, imagesize...) - 1)
+    return T[exp(-Float32(d^2) / (2 * sigma^2)) for d in -reach:reach]
+end
+
+"""
     dog_filter_variance_weighted(imagestack, sigma_small, sigma_large, args; use_gpu=args.use_gpu)
 
 Apply variance-weighted DoG filtering. PSF-aware sCMOS input is converted per pixel
@@ -225,7 +256,7 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
     variance_map = convert(Matrix{eltype(imagestack)}, get_weighting_variance(
         args.camera, (nrows, ncols); photons=args.detect_in_photons))
 
-    input_gpu = variance_gpu = filtered_small = filtered_large = nothing
+    input_gpu = variance_gpu = supported_gpu = filtered_small = filtered_large = nothing
     completed = false
     try
         input = imagestack
@@ -258,10 +289,15 @@ function dog_filter_variance_weighted(imagestack::AbstractArray{<:Real},
 
         # Difference in place; ownership of the small result passes to the caller.
         filtered_small .-= filtered_large
+        if args.dead !== nothing    # below every threshold: no box where too little is left to average
+            supported = supported_pixels(args.dead, Float32(sigma_small))
+            use_gpu && CUDA.functional() && (supported = supported_gpu = CuArray(supported))
+            filtered_small .= ifelse.(supported, filtered_small, typemin(eltype(filtered_small)))
+        end
         completed = true
         return filtered_small
     finally
-        free_gpu_arrays(input_gpu, variance_gpu, filtered_large,
+        free_gpu_arrays(input_gpu, variance_gpu, supported_gpu, filtered_large,
             completed ? nothing : filtered_small; failed=!completed)
     end
 end
@@ -274,10 +310,16 @@ Scalar or map offset, gain and QE are supported. Calibration uploads are freed h
 the caller owns the input buffer and is responsible for its cleanup.
 """
 function convert_detection_to_photons!(input, camera::SCMOSCamera; use_gpu::Bool=false)
+    offset, gain, qe = camera.offset, camera.gain, camera.qe
+    dead = dead_pixels(camera)
+    if dead !== nothing    # they have no weight, but NaN times 0 is NaN: make them 0 photons
+        offset, gain, qe = map((offset, gain, qe), (0, 0, 1)) do value, harmless
+            ifelse.(dead, convert(eltype(value), harmless), value)
+        end
+    end
     offset_gpu = gain_gpu = qe_gpu = nothing
     completed = false
     try
-        offset, gain, qe = camera.offset, camera.gain, camera.qe
         if use_gpu && CUDA.functional()
             if offset isa AbstractArray
                 offset_gpu = CuArray(offset)
@@ -440,9 +482,7 @@ function convolve_variance_weighted(imagestack::AbstractArray{T},
         end
     else
         filtered = similar(imagestack)
-        # Offsets that reach past the whole image add nothing, however wide sigma is.
-        reach = min(winsize, max(1, nrows, ncols) - 1)
-        gaussian = T[exp(-Float32(d^2) / (2 * sigma^2)) for d in -reach:reach]
+        gaussian = window_gaussian(sigma, (nrows, ncols), T)
         weight = Matrix{T}(undef, nrows, ncols)
         weight .= inv.(variance_map)
         weightsum = gaussian_sums!(similar(weight), similar(weight), weight, gaussian)

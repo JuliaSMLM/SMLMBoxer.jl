@@ -102,12 +102,12 @@ println("  Total ground truth emitters: $n_emitters")
 println("  Emitters per frame (avg): $(round(n_emitters / sim_params.nframes, digits=1))")
 println()
 
-# Analyze blinking statistics
-frames_with_emitters = unique([e.frame for e in smld_ground_truth.emitters])
+# Analyze blinking statistics, over every frame: one without an emitter counts as 0
+emitters_per_frame = [count(e -> e.frame == f, smld_ground_truth.emitters) for f in 1:sim_params.nframes]
 println("  Blinking statistics:")
-println("    Frames with emitters: $(length(frames_with_emitters)) / $(sim_params.nframes)")
-println("    Min emitters/frame: $(minimum([count(e -> e.frame == f, smld_ground_truth.emitters) for f in frames_with_emitters]))")
-println("    Max emitters/frame: $(maximum([count(e -> e.frame == f, smld_ground_truth.emitters) for f in frames_with_emitters]))")
+println("    Frames with emitters: $(count(>(0), emitters_per_frame)) / $(sim_params.nframes)")
+println("    Min emitters/frame: $(minimum(emitters_per_frame))")
+println("    Max emitters/frame: $(maximum(emitters_per_frame))")
 println()
 
 # ============================================================================
@@ -174,7 +174,7 @@ for f in roi_batch.frame_indices
     det_per_frame[f] = get(det_per_frame, f, 0) + 1
 end
 
-# Calculate per-frame detection rates
+# Boxes per simulated emitter in each frame
 detection_rates = Float64[]
 for frame in 1:sim_params.nframes
     n_gt = get(gt_per_frame, frame, 0)
@@ -316,8 +316,8 @@ open(stats_filename, "w") do io
     println(io, "  Patterns: $(round(Int, n_patterns))")
     println(io, "  Total emitters: $n_emitters")
     println(io, "  Emitters/frame (avg): $(round(n_emitters / sim_params.nframes, digits=1))")
-    println(io, "  Emitters/frame (min): $(minimum([count(e -> e.frame == f, smld_ground_truth.emitters) for f in frames_with_emitters]))")
-    println(io, "  Emitters/frame (max): $(maximum([count(e -> e.frame == f, smld_ground_truth.emitters) for f in frames_with_emitters]))")
+    println(io, "  Emitters/frame (min): $(minimum(emitters_per_frame))")
+    println(io, "  Emitters/frame (max): $(maximum(emitters_per_frame))")
     println(io)
 
     println(io, "IMAGES:")

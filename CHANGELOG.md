@@ -6,9 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface break. Releases before
 0.3.1 are described in the [GitHub release notes](https://github.com/JuliaSMLM/SMLMBoxer.jl/releases).
 
-## [Unreleased]
+## [0.4.1] - 2026-12-25
 
 ### Fixed
+- With `psf_sigma` and a camera whose pixel edges carry Float32 rounding, the place of a crop on the
+  chip could decide the filter. The filter's window is a whole number of pixels, and for common pairs of
+  pixel size and PSF width (0.08 and 0.13 µm, 0.1 and 0.1375 µm; for sCMOS 0.1 and 0.1 µm) it falls exactly
+  on one, so the rounding of the edges gave two crops of one movie windows of different size. The pixel
+  size is now taken over the whole axis, not from the first pixel, and a window above a whole number of
+  pixels by at most 1e-4 of its size counts as that number. Float32 and Float64 cameras, and every
+  crop of a 2048-pixel chip, now get the same window.
+  **Boxes change** for such crops, and for a few pairs also when the camera starts at the chip's first
+  pixel, where Float32 stores the pixel size slightly too small: 0.072 and 0.135 µm, for sCMOS 0.12 and
+  0.14 µm; 11 of 33,371 pairs in steps of 1 nm, and 22 for sCMOS. On simulated spots of 600 photons
+  with an ideal camera, a few percent of the boxes are in only one of the two results at 4 spots per
+  64 x 64 frame, and about 10% at 40; with sCMOS, up to about 2.5%. For all other pairs the window is as
+  before, and only a spot within about 1e-4 of the threshold can change.
+  The same rule holds for `sigma_small` and `sigma_large` given in pixels: just above a whole-number
+  window, as with 1.1251 and 2.2502, about 1 to 3% of the boxes change, and more with a `minval`
+  near the brightness of the spots.
+- The examples page called the direct interface without the camera, so the boxes its later sections
+  prepare for fitting carried pixels of 1 µm and no offset, gain or read noise. All documented calls
+  now pass the camera, and the text says what is missing without one.
+- The examples compared numbers of boxes with numbers of emitters and called the ratio accuracy, so
+  90 emitters found and 10 false boxes were 100%. They now match boxes and emitters by position. The
+  documentation's intensity filter counted the camera's offset and kept every box, and its
+  time-series example left frames without a box out of the counts.
+- The documentation says that the direct interface's default `minval` of 0 also gives boxes on
+  noise, that camera types come from SMLMData, that frame numbers are positions in the stack given,
+  and that very small images need more photons than `min_photons`. It no longer says that a filter as
+  wide as the PSF gives the best signal to noise.
 - With an `SCMOSCamera` on the CPU, the filter took nearly the whole call: it computed an exponential
   for every pixel of a square window. It now does the same sums as two one-dimensional passes: with 8
   threads, 100 frames of 256 x 256 take 0.15 s instead of 2.9 s. Filtered values change by rounding
@@ -39,7 +66,7 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 - A cropped, strided or permuted view of a `CuArray` raised an error on every backend, as did a
   `CuArray` on a GPU other than the active one, and a Float32 image of an array type that is not
   one of Base's (such as a lazily read file) raised a kernel compilation error on the CPU. All
-  give the same boxes as the equal `Array`. An image read on demand is copied one batch at a time.
+  give the same boxes as the equal `Array`. A Float32 image read on demand is copied one batch at a time.
 - Frame numbers above 2^24 (16,777,216) in one stack were rounded to a multiple of 2, 4, ...:
   detections in frame 16,777,217 were cut from, and reported in, frame 16,777,216. They are exact.
   Joining the detections of that many frames also no longer stalls.
@@ -59,22 +86,32 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
   `min_photons` with the camera's mean QE / gain, so with a gain map the threshold in photons
   varied by pixel: at a pixel whose gain is 10% above the map's mean, `min_photons = 500`
   meant 550 photons. Boxes are still cut from the ADU image. The direct interface
-  (`sigma_small`, `sigma_large`, `minval`) still filters the image as given. On this path the
-  offset must be finite.
+  (`sigma_small`, `sigma_large`, `minval`) still filters the image as given.
   **Boxes change** on PSF-aware sCMOS calls with any offset, gain or QE map (not a readnoise
   map): the per-pixel offset no longer enters the filter as signal, and `min_photons` now
   means the same photon count on every pixel of an offset or gain map. On simulated frames
   (SMLMSim camera noise, PSF sigma 1.35 pixels, `min_photons` 200 and 500), about 2% of boxes are replaced with an offset
   map of 3 ADU standard deviation, about 3% with a QE map of 3% spread, and about 5% with a
   gain map of 5% spread; the count stays within 0.2%. Scalar calibration and readnoise maps
-  give the same boxes as 0.4.0.
-- An sCMOS readnoise, gain or QE that is zero, negative or not finite (scalar, or any pixel of
-  a map) raises `ArgumentError` naming the field and the number of pixels. A zero readnoise
-  previously made the filter return NaN: no boxes for a scalar 0, and none within the large
-  Gaussian's window of a zero pixel. For a noise-free readout, use an IdealCamera with the
-  image in photons.
-- A NaN or Inf pixel in a float image raises `ArgumentError` with the count and the first
-  (row, col, frame), also under `:auto`; it previously removed or shifted detections nearby.
+  give the same boxes as 0.4.0, apart from the windows and the rounding described above.
+- A 0 or `NaN` in the gain or the QE map of an `SCMOSCamera`, or an offset or a readnoise that is not
+  finite, marks a dead pixel. It gets no weight in the filter, whatever the image holds there, NaN and Inf
+  included. Any other gain or, in a map, QE that is not finite and positive counts as such a mark. The call
+  names once per camera how many such pixels there are. Mark a pixel in the gain map if GaussMLE is to
+  leave it out of a fit too, as it does from version 0.5.0 on. Nothing is detected where such pixels leave
+  less than a quarter of the narrow Gaussian's weight. 0.4.0 left out a pixel with a gain of 0, but a
+  molecule beside a dead region 9 pixels wide could get its box inside the region; with one `NaN` gain it
+  gave no boxes at all from `psf_sigma`, and none around that pixel from the direct interface; a `NaN`
+  offset had no effect. A pixel with a QE of 0 kept its weight, so a hot one got a box, and one `NaN` in the
+  QE map took away every box from `psf_sigma`. A camera in which no pixel is left raises `ArgumentError`,
+  also with the direct interface.
+- An sCMOS readnoise that is zero or negative at a pixel that is not dead raises `ArgumentError` with the
+  number of pixels, and so does, with `psf_sigma`, a QE given as one number that is not finite and
+  positive. A zero readnoise previously made the filter return NaN: no boxes for a scalar 0, and none
+  within the large Gaussian's window of a zero pixel. For a noise-free readout, use an IdealCamera with
+  the image in photons.
+- A NaN or Inf pixel in a float image, other than at a dead pixel, raises `ArgumentError` with the count and
+  the first (row, col, frame), also under `:auto`; it previously removed or shifted detections nearby.
   A finite pixel too large for Float32, which detection converts to, is reported as such.
   Integer images skip the check. On the GPU the check runs on the device: about 0.4 ms per
   1000 frames of 256 x 256 (0.5% of the call), with nothing left in the memory pool.
@@ -84,18 +121,15 @@ Julia's rule for 0.Y.Z: raising Z breaks nothing, raising Y is an interface brea
 - An image smaller than `boxsize` in either dimension, or an array of more than 3 dimensions,
   raises `ArgumentError` before filtering (previously `BoundsError` or `ErrorException`). A
   stack of zero frames returns an empty ROIBatch instead of a `DivideError`.
-- `BoxerConfig` and `getboxes` validate their parameters and raise `ArgumentError` naming the
-  field: sigmas must be finite with `0 < sigma_small < sigma_large`, `psf_sigma` and
-  `min_photons` finite and positive, `minval` and `overlap` finite (`overlap >= 0`),
-  `boxsize >= 1`, `backend` one of `:cpu`, `:gpu`, `:auto`, and timeouts `>= 0`. Swapped
-  sigmas previously returned rings of false boxes, and `psf_sigma = 0` returned no boxes.
+- `BoxerConfig` and `getboxes` validate the parameters a call uses and raise `ArgumentError` naming
+  the field: `psf_sigma` must be finite and positive and `min_photons` finite and not negative, or
+  without `psf_sigma` the sigmas finite with `0 < sigma_small < sigma_large` and `minval` below Inf;
+  `overlap` finite, `boxsize >= 1`, `backend` one of `:cpu`, `:gpu`, `:auto`, and timeouts `>= 0`.
+  Swapped sigmas previously returned rings of false boxes, and `psf_sigma = 0` returned no boxes.
 - `psf_sigma` with a camera whose pixels are not square, or not all the same size, raises
-  `ArgumentError`; the PSF width was converted with the x pixel size only. Each pixel's width
-  must be positive and within 1e-4 of its axis's pitch (span over pixel count), beyond the
-  rounding of its edges (at least single precision, so edges computed in Float32 and stored as
-  Float64 pass), and the x and y pitches must agree within 1e-4. Such cameras can
-  use `sigma_small` and `sigma_large` in pixels. A camera that passes keeps 0.4.0's pixel size
-  (the first x pixel's width), so its boxes do not change. Float16 cameras whose stored edges
+  `ArgumentError`; the PSF width was converted with the x pixel size only. Pixel sizes measured along x
+  and y may differ by up to 5%, as may single pixels along an axis; the x size is used, as before.
+  Other cameras can use `sigma_small` and `sigma_large` in pixels. Float16 cameras whose stored edges
   collapse pixels to zero width (above about 1,000 pixels) are refused.
 - sCMOS read noise, gain and QE stored as Float16 no longer overflow the noise variance, which
   is now computed in at least Float32 on both paths: with read noise 20 and QE 0.05, the photon

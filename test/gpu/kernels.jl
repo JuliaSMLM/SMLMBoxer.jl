@@ -1,4 +1,4 @@
-using Test, SMLMBoxer, CUDA, Random, NNlib, KernelAbstractions
+using Test, SMLMBoxer, SMLMData, CUDA, Random, NNlib, KernelAbstractions
 
 @testset "GPU kernels match the CPU" begin
     # The GPU DoG conv and maxpool are KernelAbstractions kernels (no cuDNN); compare
@@ -98,4 +98,42 @@ end
         filtered_cpu[interior, interior, :, :]; atol = 1f-4, rtol = 0))
     @test all(isapprox.(filtered_gpu[border], filtered_cpu[border]; atol = 1f-4, rtol = 0))
     @test filtered_gpu[interior, interior, :, :] == original_gpu[interior, interior, :, :]
+end
+
+@testset "The sCMOS filter gives the same on the GPU and the CPU, with maps" begin
+    rng = MersenneTwister(43); n = 64
+    readnoise = 1.5f0 .* exp.(0.35f0 .* randn(rng, Float32, n, n))
+    readnoise[20, 30] = 20; readnoise[40, 41] = Inf32; readnoise[41, 20] = NaN32
+    offset = 100 .+ 3 .* randn(rng, Float32, n, n)
+    gain = 0.5f0 .* (1 .+ 0.05f0 .* randn(rng, Float32, n, n))
+    # Dead pixels: single ones, and a corner wider than the filter's windows.
+    offset[10, 50] = NaN32; gain[50, 10] = 0; gain[51, 12] = NaN32; gain[1:20, 1:20] .= 0
+    qe = 0.7f0 .+ 0.1f0 .* rand(rng, Float32, n, n); qe[30, 20] = 0; qe[45, 45] = NaN32
+    camera = SCMOSCamera(n, n, 0.1f0, readnoise; offset, gain, qe)
+    adu = 120 .+ 5 .* randn(rng, Float32, n, n, 3)
+    x = SMLMBoxer.reshape_for_flux(adu)
+    for settings in ((psf_sigma = 0.13,), (sigma_small = 0.7, sigma_large = 2.6))
+        args = SMLMBoxer.GetBoxesArgs(; imagestack = adu, camera, backend = :cpu, settings...)
+        cpu = SMLMBoxer.dog_filter(x, args; use_gpu = false)
+        gpu = Array(SMLMBoxer.dog_filter(x, args; use_gpu = true))
+        found = isfinite.(cpu)
+        @test 1 < count(!, found) < 3 * 20^2 && all(==(-Inf32), cpu[.!found]) && isfinite.(gpu) == found
+        @test maximum(abs, cpu[found]) > 1
+        @test maximum(abs, gpu[found] .- cpu[found]) < 1f-3    # of averages near 40 photons or 120 counts
+        # The whole call, with a threshold in the noise.
+        threshold = haskey(settings, :psf_sigma) ? (min_photons = 60,) : (minval = 5,)
+        corners(b) = collect(zip(b.x_corners, b.y_corners, b.frame_indices))
+        boxes = [first(getboxes(adu, camera; backend, settings..., threshold...)) for backend in (:cpu, :gpu)]
+        @test length(boxes[1]) > 20 && corners(boxes[1]) == corners(boxes[2])
+        # What a dead pixel recorded does not matter, on the host or on the GPU; at any other pixel it does.
+        strange = copy(adu); strange[10, 50, :] .= (NaN32, Inf32, -Inf32); strange[5, 5, 2] = NaN32
+        for storage in (identity, CuArray), backend in (:cpu, :gpu)
+            input = storage(strange)
+            b = first(getboxes(input, camera; backend, settings..., threshold...))
+            @test corners(b) == corners(boxes[1]) && isequal(Array(input), strange)
+            bad = copy(strange); bad[30, 31, 3] = NaN32
+            err = try getboxes(storage(bad), camera; backend, settings..., threshold...) catch e e end
+            @test err isa ArgumentError && occursin("1 non-finite pixels; first (row, col, frame) = (30, 31, 3)", sprint(showerror, err))
+        end
+    end
 end

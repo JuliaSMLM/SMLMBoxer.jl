@@ -11,16 +11,16 @@ Particle detection and ROI extraction for single-molecule localization microscop
 
 ```julia
 using Pkg
-Pkg.add("SMLMBoxer")
+Pkg.add(["SMLMBoxer", "SMLMData"])  # SMLMData has the camera types
 ```
 
 ## Quick Start
 
 ```julia
-using SMLMBoxer
+using SMLMBoxer, SMLMData
 
-# Input: image stack + camera from your acquisition pipeline
-# camera = IdealCamera(1:256, 1:256, 0.1f0)  # from SMLMData.jl
+# Input: image stack (rows, columns, frames) and its camera
+camera = IdealCamera(1:256, 1:256, 0.1f0)  # 256×256 pixels of 0.1 μm
 
 # Detect: returns (ROIBatch, BoxesInfo)
 roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
@@ -34,7 +34,7 @@ roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
 roi_batch.data           # 11×11×n_rois array of image patches
 roi_batch.x_corners      # x (column) corner positions
 roi_batch.y_corners      # y (row) corner positions
-roi_batch.frame_indices  # source frame for each ROI
+roi_batch.frame_indices  # frame of each ROI: position in the stack given, from 1
 ```
 
 For complete SMLM workflows (detection + fitting + rendering), see [SMLMAnalysis.jl](https://github.com/JuliaSMLM/SMLMAnalysis.jl).
@@ -97,19 +97,26 @@ Inputs are checked before any filtering, and each failure raises `ArgumentError`
 field or pixels at fault:
 
 - Images are 2D or 3D `(rows, cols, frames)`, at least `boxsize` in each image dimension, and
-  free of NaN and Inf (integer images skip that scan). A stack of zero frames returns an empty
-  `ROIBatch`.
-- An `SCMOSCamera` needs finite, positive `readnoise`, `gain` and `qe`, scalar or per pixel.
-  For a noise-free readout, use an `IdealCamera` with the image in photons. In a read-noise map, a
-  large value (1e4 to 1e6 e⁻) makes the filter nearly ignore a bad pixel or a small cluster; a very small
-  one gives it nearly all the weight and hides the spots around it. A bad region as wide as the
-  filter (about 7 times the PSF sigma) can still give boxes: drop those after the call.
+  free of NaN and Inf outside dead pixels (integer images skip that scan). A stack of zero frames
+  returns an empty `ROIBatch`.
+- An `SCMOSCamera` needs a finite, positive `readnoise`, scalar or per pixel, and with `psf_sigma` such a `qe`.
+  For a noise-free readout, use an `IdealCamera` with the image in photons.
+- Mark a dead or hot pixel of an `SCMOSCamera` with a 0 or `NaN` in the `gain` or the `qe` map. Such a pixel,
+  and one whose `offset` or `readnoise` is not finite, gets no weight in the filter, whatever the image
+  holds there, NaN and Inf included. Any other `gain` or, in a map, `qe` that is not finite and positive
+  counts as such a mark. Mark the pixel in the gain map if GaussMLE is to leave it out of a fit too, as it
+  does from version 0.5.0 on. The number of such pixels is named once per camera, and a camera without any
+  other pixel raises.
+  Nothing is detected where less than a quarter of the narrow Gaussian's weight is left, that is, more
+  than about one PSF sigma inside a wide dead region. At its edge the averages are of fewer pixels, so a
+  threshold near the noise gives a few more boxes of noise there, and a molecule near the threshold is
+  lost more often.
 - `psf_sigma` must be in the unit of the camera's pixel edges. A PSF below 0.09 or above 100 pixels
   raises, and one below 0.3 pixel warns.
 - `min_photons` needs `psf_sigma` (with `psf_sigma` alone, 500 is used), and `psf_sigma` needs a
-  camera with square pixels of one size. Other cameras use `sigma_small`/`sigma_large` in pixels.
-- Parameters: `0 < sigma_small < sigma_large`, positive `psf_sigma` and `min_photons`, finite
-  `minval`, `boxsize >= 1`, `overlap >= 0`, `backend` in `:cpu`, `:gpu`, `:auto`, timeouts
+  camera with square pixels of one size, to within 5%. Other cameras use `sigma_small`/`sigma_large` in pixels.
+- Parameters: `psf_sigma > 0` and `min_photons >= 0`, or without `psf_sigma`
+  `0 < sigma_small < sigma_large` and `minval` below Inf; `boxsize >= 1`, finite `overlap`, `backend` in `:cpu`, `:gpu`, `:auto`, timeouts
   `>= 0`.
 
 With an `SCMOSCamera`, the PSF-aware path detects in photons per pixel,
@@ -141,9 +148,12 @@ roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
 roi_batch, info = getboxes(imagestack, camera, BoxerConfig(
     sigma_small  = 1.3,     # small Gaussian σ in pixels
     sigma_large  = 2.6,     # large Gaussian σ in pixels
-    minval       = 10.0,    # DoG intensity threshold
+    minval       = 10.0,    # DoG intensity threshold, in the image's units
 ))
 ```
+
+Always give `minval` with this interface: its default of 0 keeps the local maxima of the noise too,
+hundreds of boxes per 128×128 frame of background alone.
 
 A kwargs interface is also available for one-off calls: `getboxes(imagestack, camera; psf_sigma=0.13, min_photons=500.0)`.
 
@@ -172,8 +182,8 @@ give slightly different boxes.
 | `data` | ROI stack (boxsize × boxsize × n_rois) |
 | `x_corners` | x (column) corner positions |
 | `y_corners` | y (row) corner positions |
-| `frame_indices` | source frame for each ROI |
-| `camera` | camera object for coordinate tracking |
+| `frame_indices` | frame of each ROI: position in the stack given, from 1 |
+| `camera` | the camera given, or an `IdealCamera` with 1 μm pixels if none was |
 | `roi_size` | size of each ROI (square) |
 
 **BoxesInfo** fields:

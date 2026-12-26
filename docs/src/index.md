@@ -19,7 +19,7 @@ SMLMBoxer.jl is a high-performance Julia package for detecting particles and blo
 
 ```julia
 using Pkg
-Pkg.add("SMLMBoxer")
+Pkg.add(["SMLMBoxer", "SMLMData"])  # SMLMData has the camera types
 ```
 
 For development version:
@@ -80,7 +80,7 @@ camera = IdealCamera(1:256, 1:256, 0.1f0)
 boxes = roi_batch.data              # (11 × 11 × n_rois) array
 x_corners = roi_batch.x_corners     # x (column) positions
 y_corners = roi_batch.y_corners     # y (row) positions
-frames = roi_batch.frame_indices    # frame numbers
+frames = roi_batch.frame_indices    # frame numbers: position in the stack given, from 1
 
 # Iterate over detected ROIs
 for roi in roi_batch
@@ -115,7 +115,7 @@ camera = SCMOSCamera(
 The `getboxes()` function implements a multi-stage blob detection pipeline:
 
 1. **Difference of Gaussians (DoG) Filtering**: Convolves the image with the difference of two Gaussian kernels to enhance blob-like features while suppressing background
-   - Small Gaussian (σ_small) matches the PSF to maximize SNR
+   - Small Gaussian (σ_small) matches the PSF
    - Large Gaussian (σ_large) provides local background estimation
    - DoG = Small - Large highlights blob features
    - Pixels near the image edge are filtered with the in-bounds part of each Gaussian, on both filtering paths
@@ -123,7 +123,7 @@ The `getboxes()` function implements a multi-stage blob detection pipeline:
 2. **Variance Weighting (sCMOS)**: PSF-aware detection converts ADU per pixel to photons
    using `(adu - offset) * gain / qe` and uses variance `(readnoise / qe)^2` in photons².
    Direct parameters retain the image units and variance `(readnoise / gain)^2` in ADU².
-   Calibration can be scalar or mapped; offset must be finite when used. ROI pixels
+   Calibration can be scalar or mapped. A pixel with a 0 or `NaN` in the gain or QE map is dead and left out. ROI pixels
    still come from the caller's ADU image. With either interface:
    - Low-noise pixels receive high weight (strong influence)
    - High-noise pixels receive low weight (reduced false positives)
@@ -152,7 +152,7 @@ The recommended interface automatically configures filter parameters from physic
 ```
 
 This automatically calculates:
-- σ_small = 1.0 × psf_sigma (in pixels) - matches PSF for optimal detection
+- σ_small = 1.0 × psf_sigma (in pixels) - matches the PSF
 - σ_large = 2.0 × psf_sigma (in pixels) - background suppression
 - minval threshold from photons accounting for PSF spreading and DoG response
 
@@ -174,11 +174,15 @@ the threshold in photoelectrons then follows the local QE.
 Expert users can directly control filter parameters:
 
 ```julia
-(roi_batch, info) = getboxes(imagestack;
+(roi_batch, info) = getboxes(imagestack, camera;
     sigma_small = 1.5,  # Small Gaussian sigma in pixels
     sigma_large = 3.0,  # Large Gaussian sigma in pixels
-    minval = 10.0)      # DoG intensity threshold
+    minval = 10.0)      # DoG intensity threshold, in the image's units
 ```
+
+Always give `minval`: its default of 0 keeps the local maxima of the noise too, hundreds of boxes per
+128 × 128 frame of background alone. This interface also runs without a camera, but the boxes then carry
+an `IdealCamera` with pixels of 1 μm, so positions are in pixels and a fit has no calibration.
 
 ## Documentation Structure
 

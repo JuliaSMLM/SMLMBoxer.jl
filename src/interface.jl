@@ -14,20 +14,21 @@ ROI batch with location tracking and processing metadata.
   images on a GPU, and other element types, are first copied to a host Float32 array.
 - `camera::Union{AbstractCamera,Nothing}`: Optional camera object (IdealCamera or SCMOSCamera) from SMLMData.
   If not provided, an IdealCamera of the image's size with 1 um pixels is created
-  (coordinates in um equal pixels). `psf_sigma` needs a camera given here.
+  (coordinates in um equal pixels), so the result has no pixel size, offset, gain or read noise for
+  a fit. `psf_sigma` needs a camera given here.
   The image's (rows, columns) must match the camera's pixel edges, otherwise raises
   `DimensionMismatch`. Crop the camera together with the image.
 
 ## Primary Interface (Recommended - PSF-Aware)
 - `psf_sigma::Real`: PSF sigma in microns (physical units, e.g., 0.13 for 130nm PSF), the unit
   of the camera's pixel edges.
-  Automatically converted to pixels using camera pixel size and sets optimal DoG filter parameters.
+  Automatically converted to pixels using camera pixel size and sets the DoG filter parameters.
   Must be finite and > 0, and between 0.09 and 100 pixels: a value outside raises
   `ArgumentError`, as `psf_sigma` and the camera are most likely in different units. Below 0.3
   pixel a warning gives the width in pixels.
   **Requires a camera with uniform square pixels**
-  (relative tolerance 1e-4); otherwise use sigma_small/sigma_large in pixels.
-- `min_photons::Union{Real,Nothing}`: Positive finite minimum total photons. Defaults to
+  (to within 5%; the x pixel size is used); otherwise use sigma_small/sigma_large in pixels.
+- `min_photons::Union{Real,Nothing}`: Minimum total photons, finite and >= 0. Defaults to
   `nothing`; requires `psf_sigma`. With `psf_sigma`, omission uses 500.0.
   For sCMOS, each pixel is converted to photons before detection; the threshold
   uses effective gain 1. ROI data is still cut from the supplied ADU image.
@@ -40,16 +41,17 @@ ROI batch with location tracking and processing metadata.
 
 ## Advanced Interface (Direct Control)
 For expert users who want direct control over filter parameters:
-Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be finite.
+Sigmas must be finite with `0 < sigma_small < sigma_large`; `minval` must be below Inf.
 
 - `sigma_small::Real`: Small Gaussian sigma in pixels (default: 1.0).
 - `sigma_large::Real`: Large Gaussian sigma in pixels (default: 2.0).
-- `minval::Real`: DoG filter intensity threshold (default: 0.0).
+- `minval::Real`: DoG filter intensity threshold, in the image's units (default: 0.0, which keeps the
+  local maxima of the noise too: hundreds of boxes per 128 × 128 frame of background alone).
 
-Note: If `psf_sigma` is provided, it overrides sigma_small/sigma_large/minval.
+Note: If `psf_sigma` is provided, it overrides sigma_small/sigma_large/minval, which are then not checked.
 
 ## Other Parameters
-`boxsize >= 1`; `overlap` must be finite and >= 0. Timeouts must be >= 0 (Inf allowed).
+`boxsize >= 1`; `overlap` must be finite. Timeouts must be >= 0 (Inf allowed).
 Invalid parameter values raise `ArgumentError` naming the field and value.
 
 - `boxsize::Int`: ROI size in pixels, odd or even (default: 7).
@@ -87,7 +89,7 @@ Tuple of `(ROIBatch, BoxesInfo)`:
 - `data`: ROI stack (boxsize × boxsize × n_rois) containing image patches
 - `x_corners`: Vector of each box's first column in the image (pixels, from 1)
 - `y_corners`: Vector of each box's first row in the image (pixels, from 1)
-- `frame_indices`: Vector of frame indices for each ROI
+- `frame_indices`: Vector of frame indices for each ROI: position in the stack given, from 1
 - `camera`: Provided camera, or an IdealCamera of the image's size with 1 um pixels
   (coordinates in um equal pixels)
 - `roi_size`: Size of each ROI (square)
@@ -109,7 +111,7 @@ kernels with standard deviations `sigma_small` and `sigma_large`.
 
 When using the PSF-aware interface with `psf_sigma` (in microns):
 - psf_sigma is converted to pixels using camera pixel size
-- sigma_small = 1.0 × psf_sigma_pixels (matches PSF for optimal blob detection)
+- sigma_small = 1.0 × psf_sigma_pixels (matches the PSF)
 - sigma_large = 2.0 × psf_sigma_pixels (background suppression)
 - minval uses the actual filter kernels' peak response to a pixel-integrated Gaussian
   of min_photons photons, with effective gain 1. The sCMOS reference
@@ -118,13 +120,18 @@ When using the PSF-aware interface with `psf_sigma` (in microns):
 ## Variance-Weighted Filtering (sCMOS)
 
 When an SCMOSCamera is provided, the package uses **variance-weighted filtering** based on the
-SMITE algorithm. Every readnoise, gain and qe value must be finite and > 0, including
-maps; otherwise `ArgumentError` names the field and affected pixel count. A noise-free
-readout should use an IdealCamera with the image in photons.
+SMITE algorithm. A 0 or `NaN` in the gain or the QE map, or an offset or a read noise that is not finite,
+marks a dead pixel: it gets no weight, whatever the image holds there, NaN and Inf included. Any other gain
+or, in a map, QE that is not finite and positive counts as such a mark. Mark a pixel in the gain map if
+GaussMLE is to leave it out of a fit too, as it does from version 0.5.0 on. Nothing is detected where dead
+pixels leave less than a quarter of the narrow Gaussian's weight. The number of dead pixels is named once
+per camera; a camera with nothing else raises `ArgumentError`. At every other pixel the read noise must be
+positive, and with `psf_sigma` a QE given as one number must be finite and positive; otherwise
+`ArgumentError` names the field and affected pixel count. A noise-free readout should use an IdealCamera
+with the image in photons.
 With an `SCMOSCamera`, the PSF-aware path (`psf_sigma`/`min_photons`) detects in
 photons per pixel: `(adu - offset) * gain / qe`, with variance `(readnoise / qe)^2`
-in photons². Offset, gain and QE may each be scalar or maps; offset must be finite
-when this conversion is used. The threshold uses effective gain 1 and the
+in photons². Offset, gain and QE may each be scalar or maps. The threshold uses effective gain 1 and the
 variance-weighted reference response to `min_photons` photons (uniform variance).
 Conversion runs on an owned batch copy on its device. ROI pixels are still cut
 from the caller's ADU image and retain the supplied camera and coordinate convention.
@@ -182,7 +189,7 @@ println("Backend: ", info.backend)
 println("Elapsed: ", info.elapsed_s * 1000, " ms")
 
 # Advanced: Direct control over filter parameters
-(roi_batch, info) = getboxes(imagestack;
+(roi_batch, info) = getboxes(imagestack, camera;
     sigma_small = 1.5,  # Custom small Gaussian sigma
     sigma_large = 3.0,  # Custom large Gaussian sigma
     minval = 10.0)      # Custom intensity threshold
@@ -214,20 +221,22 @@ function getboxes(imagestack::AbstractArray{<:Real}, camera::Union{AbstractCamer
   # Box extraction needs a host copy anyway; keep caller-owned GPU storage untouched
   # and avoid allocating GPU conversion/reshape aliases outside batch cleanup.
   check_pixels = !(eltype(imagestack) <: Integer)
+  dead = camera isa SCMOSCamera ? dead_pixels(camera) : nothing
   if imagestack isa CuArray
     source = imagestack
     imagestack = on_device(CUDA.deviceid(CUDA.device(source))) do  # it may not be the active GPU
-      check_pixels && validate_finite_pixels(source)
+      check_pixels && dead === nothing && validate_finite_pixels(source)
       Array(source)
     end
-    # Float64 values can still overflow during the subsequent Float32 conversion.
-    check_pixels = check_pixels && !(eltype(imagestack) <: Union{Float16,Float32})
+    # Float64 values can still overflow during the subsequent Float32 conversion, and what dead pixels
+    # recorded is taken out batch by batch.
+    check_pixels = check_pixels && (dead !== nothing || !(eltype(imagestack) <: Union{Float16,Float32}))
   end
   # Convert to Float32 for type stability throughout pipeline
   imagestack_f32 = imagestack isa AbstractArray{Float32} ? imagestack : Float32.(imagestack)
   # A finite wider value can overflow in that conversion; name that cause, not "non-finite".
   check_pixels && !(eltype(imagestack) <: Union{Float16,Float32}) &&
-    !pixels_are_finite(imagestack_f32) && validate_float32_range(imagestack)
+    !pixels_are_finite(imagestack_f32) && validate_float32_range(imagestack, dead)
 
   # Create args from config
   args = GetBoxesArgs(;
@@ -338,31 +347,54 @@ end
 """Scan host pixels without a mask; CuArray dispatch uses an explicitly freed device flag."""
 pixels_are_finite(image) = mapreduce(isfinite, &, image; init=true)
 
-"""Report all non-finite pixels and the first (row, column, frame), in storage order."""
-function validate_finite_pixels(image)
+"""
+    clear_dead_pixels!(batch, dead)
+
+Set the pixels that the camera marks as dead to 0 in every frame of an owned `batch`, on its device.
+They have no weight, whatever they recorded, but NaN and Inf times 0 are NaN.
+"""
+function clear_dead_pixels!(batch, dead)
+  mask = nothing
+  completed = false
+  try
+    mask = batch isa CuArray ? CuArray(dead) : dead
+    batch .= ifelse.(mask, zero(eltype(batch)), batch)
+    completed = true
+  finally
+    free_gpu_arrays(mask; failed=!completed)
+  end
+  return batch
+end
+
+"""
+The number of values in `image` for which `isbad` holds, dead pixels aside, and the first
+(row, column, frame) in storage order, or `nothing`.
+"""
+function find_bad_pixels(isbad, image, dead)
+  counts(index) = isbad(image[index]) && (dead === nothing || !dead[index[1], index[2]])
+  indices = CartesianIndices(image)
+  first_index = findfirst(counts, indices)
+  first_index === nothing && return 0, nothing
+  return count(counts, indices), (first_index[1], first_index[2], ndims(image) == 2 ? 1 : first_index[ndims(image)])
+end
+
+"""Report all non-finite pixels that are not `dead`, and the first (row, column, frame), in storage order."""
+function validate_finite_pixels(image, dead=nothing)
   eltype(image) <: Integer && return nothing
   pixels_are_finite(image) && return nothing
   # Diagnostics are only needed on error. A host copy avoids GC-managed count and
   # findfirst reduction buffers when the caller supplied a CuArray directly.
-  diagnostics = image isa CuArray ? Array(image) : image
-  affected = count(!isfinite, diagnostics)
-  index = Tuple(findfirst(!isfinite, diagnostics))
-  row, col = index[1:2]
-  frame = length(index) == 2 ? 1 : index[end]
-  throw(ArgumentError("imagestack has $affected non-finite pixels; first (row, col, frame) = $((row, col, frame))"))
+  affected, place = find_bad_pixels(!isfinite, image isa CuArray ? Array(image) : image, dead)
+  affected == 0 || throw(ArgumentError("imagestack has $affected non-finite pixels; first (row, col, frame) = $place"))
+  return nothing
 end
 
-"""Report finite pixels that are outside Float32's range, which detection converts to."""
-function validate_float32_range(image)
-  outside(x) = isfinite(x) && !isfinite(Float32(x))
-  affected = count(outside, image)
-  affected == 0 && return nothing
-  index = Tuple(findfirst(outside, image))
-  row, col = index[1:2]
-  frame = length(index) == 2 ? 1 : index[end]
-  throw(ArgumentError("imagestack has $affected finite pixels outside Float32's range " *
-    "(magnitude above $(floatmax(Float32))), which detection converts to; first (row, col, frame) = " *
-    "$((row, col, frame))"))
+"""Report finite pixels, not `dead`, that are outside Float32's range, which detection converts to."""
+function validate_float32_range(image, dead)
+  affected, place = find_bad_pixels(x -> isfinite(x) && !isfinite(Float32(x)), image, dead)
+  affected == 0 || throw(ArgumentError("imagestack has $affected finite pixels outside Float32's range " *
+    "(magnitude above $(floatmax(Float32))), which detection converts to; first (row, col, frame) = $place"))
+  return nothing
 end
 
 """
@@ -395,7 +427,7 @@ gpu_batch_cap(nframes, frame_pixels) =
 Process imagestack with memory-aware batching. Handles both single-batch (fits in memory)
 and multi-batch (too large) cases.
 
-Returns `(coords, batch_size, n_batches, memory_per_batch)`. If an input pixel is
+Returns `(coords, batch_size, n_batches, memory_per_batch)`. If an input pixel that is not dead is
 non-finite, `coords` is the marker `nothing`: all owned temporaries are freed normally,
 and the caller reports the input error after releasing device memory.
 
@@ -428,6 +460,7 @@ function _process_with_batching(imagestack, args, kernelsize, max_free_mem;
     end_idx = min(i * batch_size, n_images)
     batch = filtered_batch = nothing
     local coords_batch
+    batch_owned = owned
     completed = false
     try
       # Upload once, then check the same storage the GPU filter will read. Return
@@ -440,15 +473,22 @@ function _process_with_batching(imagestack, args, kernelsize, max_free_mem;
           n_batches == 1 ? Array(imagestack) : imagestack[:, :, :, start_idx:end_idx]
       end
       if args.check_pixels && !pixels_are_finite(batch)
-        completed = true
-        return nothing, batch_size, n_batches, memory_per_batch
+        if args.dead !== nothing
+          batch_owned || (batch = copy(batch))
+          batch_owned = true
+          clear_dead_pixels!(batch, args.dead)
+        end
+        if args.dead === nothing || !pixels_are_finite(batch)
+          completed = true
+          return nothing, batch_size, n_batches, memory_per_batch
+        end
       end
       filtered_batch = dog_filter(batch, args; use_gpu,
-          owned_input=owned)
+          owned_input=batch_owned)
       coords_batch = findlocalmax(filtered_batch, kernelsize; minval=args.minval, use_gpu)
       completed = true
     finally
-      free_gpu_arrays(filtered_batch, owned ? batch : nothing;
+      free_gpu_arrays(filtered_batch, batch_owned ? batch : nothing;
         failed=!completed)
     end
 
@@ -608,7 +648,7 @@ function _getboxes_impl(args::GetBoxesArgs)
       end
     end
   elseif !empty_stack && args.backend == :gpu
-      args.check_pixels && validate_finite_pixels(args.imagestack)
+      args.check_pixels && validate_finite_pixels(args.imagestack, args.dead)
       error("GPU backend requested but CUDA is not functional")
   end
 
@@ -623,7 +663,7 @@ function _getboxes_impl(args::GetBoxesArgs)
 
   # A pixel-check marker takes the normal cleanup path above. Reporting it here
   # cannot be confused with a GPU fault or trigger the :auto CPU fallback.
-  coords === nothing && validate_finite_pixels(args.imagestack)
+  coords === nothing && validate_finite_pixels(args.imagestack, args.dead)
 
   maxcoords = empty_stack ? zeros(0, 4) : removeoverlap(coords, args)
 
